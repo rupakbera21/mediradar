@@ -1,0 +1,48 @@
+{
+  "generatedAt": "2026-12-06T06:14:51.706Z",
+  "engineVersion": "1.0.0",
+  "seedsCount": 20,
+  "forecastBacktest": [
+    {
+      "regime": "smooth",
+      "seriesCount": 128,
+      "mae": 0.39,
+      "wape": 0.137,
+      "leadTimeBrierScore": 0.148,
+      "intervalCoverageP10P90": 0.991
+    },
+    {
+      "regime": "intermittent",
+      "seriesCount": 22,
+      "mae": 2.177,
+      "wape": 1.244,
+      "leadTimeBrierScore": 0.0543,
+      "intervalCoverageP10P90": 0.909
+    },
+    {
+      "regime": "insufficient_history",
+      "seriesCount": 1,
+      "mae": 2,
+      "wape": 1,
+      "leadTimeBrierScore": 0,
+      "intervalCoverageP10P90": 0.833
+    },
+    {
+      "regime": "all_zero",
+      "seriesCount": 1,
+      "mae": 0,
+      "wape": null,
+      "leadTimeBrierScore": 0,
+      "intervalCoverageP10P90": 1
+    }
+  ],
+  "networkPolicyComparison": {
+    "independentUnmetUnitsMean": 1219.5,
+    "coordinatedUnmetUnitsMean": 371.6,
+    "independentExpiredUnitsMean": 0,
+    "coordinatedExpiredUnitsMean": 0,
+    "independentFillRate": 0.7806,
+    "coordinatedFillRate": 0.9331,
+    "coordinatedTransferCountMean": 48.4
+  }
+}
