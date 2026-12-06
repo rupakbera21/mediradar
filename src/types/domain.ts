@@ -2,7 +2,17 @@ import { z } from "zod";
 
 export const DateOnlySchema = z
   .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, "Expected YYYY-MM-DD date string");
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Expected YYYY-MM-DD date string")
+  .refine((val) => {
+    const [y, m, d] = val.split("-").map(Number);
+    if (!y || !m || !d) return false;
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    return (
+      dt.getUTCFullYear() === y &&
+      dt.getUTCMonth() + 1 === m &&
+      dt.getUTCDate() === d
+    );
+  }, "Invalid calendar date");
 
 export type DateOnly = z.infer<typeof DateOnlySchema>;
 
@@ -381,3 +391,51 @@ export const InTransitShipmentSchema = z.object({
   expiryDate: DateOnlySchema,
 });
 export type InTransitShipment = z.infer<typeof InTransitShipmentSchema>;
+
+function hasUniqueIds<T>(items: T[], getId: (item: T) => string): boolean {
+  const seen = new Set<string>();
+  for (const item of items) {
+    const id = getId(item);
+    if (seen.has(id)) return false;
+    seen.add(id);
+  }
+  return true;
+}
+
+export const LedgerStateSchema = z
+  .object({
+    asOfDate: DateOnlySchema,
+    revision: z.number().int().nonnegative(),
+    batches: z.array(BatchSchema).max(2000),
+    reservations: z.array(ReservationSchema).max(500),
+    inTransit: z.array(InTransitShipmentSchema).max(500),
+    supplierOrders: z.array(SupplierOrderSchema).max(500),
+    events: z.array(LedgerEventSchema).max(5000),
+    processedEventIds: z.array(z.string().min(1).max(160)).max(5000),
+    auditEvents: z.array(AuditEventSchema).max(1000),
+    unmetDemandByFacilityProduct: z.record(z.string().min(1), z.number().int().nonnegative()),
+  })
+  .strict()
+  .superRefine((val, ctx) => {
+    if (!hasUniqueIds(val.batches, (b) => b.id)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Duplicate batch ID in ledger" });
+    }
+    if (!hasUniqueIds(val.reservations, (r) => r.id)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Duplicate reservation ID in ledger" });
+    }
+    if (!hasUniqueIds(val.events, (e) => e.eventId)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Duplicate eventId in ledger" });
+    }
+  });
+
+export const WorkspacePersistenceSchema = z
+  .object({
+    version: z.literal(1),
+    spec: ScenarioSpecSchema,
+    role: DemoRoleSchema,
+    ledger: LedgerStateSchema.optional(),
+    committedTransfers: z.array(TransferProposalSchema).max(200).default([]),
+    committedPurchases: z.array(PurchaseProposalSchema).max(200).default([]),
+  })
+  .strict();
+export type WorkspacePersistence = z.infer<typeof WorkspacePersistenceSchema>;

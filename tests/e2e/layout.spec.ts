@@ -8,7 +8,7 @@ const SCRATCH_DIR =
 fs.mkdirSync(SCRATCH_DIR, { recursive: true });
 
 test.describe("MediRadar Production E2E & Layout", () => {
-  test("loads challenge example, verifies brand assets, workflow, themes, and responsive layout", async ({
+  test("verifies full transfer lifecycle, all 5 screens, brand assets, themes, contrast, and responsive layout", async ({
     page,
   }, testInfo) => {
     const failedBrandRequests: string[] = [];
@@ -27,7 +27,7 @@ test.describe("MediRadar Production E2E & Layout", () => {
 
     await page.goto("/", { waitUntil: "networkidle" });
 
-    // 1. Check heading & simulated network notice
+    // 1. Command Center & exact challenge notice
     await expect(page.getByRole("heading", { name: "Command Center" })).toBeVisible();
     await expect(page.getByText("Simulated Network", { exact: true })).toBeVisible();
 
@@ -36,30 +36,58 @@ test.describe("MediRadar Production E2E & Layout", () => {
       return document.documentElement.scrollWidth > window.innerWidth + 1;
     });
     expect(overflow).toBe(false);
-
-    // 3. Verify brand assets loaded cleanly (no 404s)
     expect(failedBrandRequests).toEqual([]);
     expect(consoleErrors).toEqual([]);
 
-    // Capture Light Mode screenshot
     const isMobile = testInfo.project.name.includes("mobile");
     await page.screenshot({
       path: `${SCRATCH_DIR}/mediradar-${isMobile ? "mobile" : "desktop"}-light.png`,
       fullPage: false,
     });
 
-    // 4. Switch to Action Workbench and approve transfer
+    // 3. Complete Transfer Lifecycle: Approve -> Dispatch -> Confirm Receipt
     await page.getByRole("button", { name: "Action Workbench" }).first().click();
     await expect(page.getByRole("heading", { name: "Action Workbench" })).toBeVisible();
 
-    const approveBtn = page.getByRole("button", { name: "Approve (Reserve)" }).first();
-    await expect(approveBtn).toBeVisible();
-    await approveBtn.click();
+    await page.getByRole("button", { name: "Approve (Reserve)" }).first().click();
     await expect(page.getByText(/approve transfer succeeded/i)).toBeVisible();
 
-    // 5. Toggle Dark Mode & capture screenshot
+    await page.getByLabel("Demo Role:").selectOption("store_manager");
+    await page.getByRole("button", { name: "Dispatch Shipment" }).first().click();
+    await expect(page.getByText(/dispatch transfer succeeded/i)).toBeVisible();
+
+    // Confirm Receipt must remain accessible after dispatch!
+    const confirmReceiptBtn = page.getByRole("button", { name: "Confirm Receipt" }).first();
+    await expect(confirmReceiptBtn).toBeVisible();
+    await confirmReceiptBtn.click();
+    await expect(page.getByText(/receive transfer succeeded/i)).toBeVisible();
+
+    // 4. Visit Inventory & Detail, Scenario Lab, and Trust & Evidence
+    await page.getByRole("button", { name: "Inventory & Detail" }).first().click();
+    await expect(page.getByRole("heading", { name: /Inventory/i })).toBeVisible();
+
+    await page.getByRole("button", { name: "Scenario Lab" }).first().click();
+    await expect(page.getByRole("heading", { name: "Scenario Lab" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Trust & Evidence" }).first().click();
+    await expect(page.getByRole("heading", { name: /Methodology/i })).toBeVisible();
+
+    // 5. Toggle Dark Mode & verify button contrast token is dark ink on #35B8AF (8.5:1)
+    await page.getByRole("button", { name: "Action Workbench" }).first().click();
     await page.getByRole("button", { name: /Switch to dark theme/i }).click();
     await expect(page.locator("html")).toHaveClass(/dark/);
+
+    const approveColors = await page
+      .getByRole("button", { name: "Approve (Reserve)" })
+      .first()
+      .evaluate((el) => {
+        const s = getComputedStyle(el);
+        return { bg: s.backgroundColor, fg: s.color };
+      });
+    // Dark mode primary button uses #35b8af bg (rgb(53, 184, 175)) and #07131e fg (rgb(7, 19, 30))
+    expect(approveColors.bg).toBe("rgb(53, 184, 175)");
+    expect(approveColors.fg).toBe("rgb(7, 19, 30)");
+
     await page.screenshot({
       path: `${SCRATCH_DIR}/mediradar-${isMobile ? "mobile" : "desktop"}-dark.png`,
       fullPage: false,

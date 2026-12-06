@@ -20,7 +20,8 @@ import {
   validateGroundedResponse,
 } from "@/lib/ai/grounding";
 import { classifyProviderError, runAiDecisionAssistant } from "@/lib/ai/providers";
-import { executeWhitelistedTool } from "@/lib/ai/tools";
+import { executeWhitelistedTool, type ToolCallTrace } from "@/lib/ai/tools";
+import { transitionTransferProposal } from "@/lib/inventory/workflow";
 import { runSupplyAnalysis } from "@/lib/planning/engine";
 import type { ScenarioSpec } from "@/types/domain";
 
@@ -39,7 +40,7 @@ const challengeSpec: ScenarioSpec = {
   seed: 202604,
 };
 
-describe("MediRadar AI Tools, Grounding & Fallbacks (Phase 4)", () => {
+describe("MediRadar AI Tools, Grounding & Fallbacks", () => {
   test("executes whitelisted tools and rejects invalid tool names or IDs", () => {
     const analysis = runSupplyAnalysis(challengeSpec);
 
@@ -62,32 +63,168 @@ describe("MediRadar AI Tools, Grounding & Fallbacks (Phase 4)", () => {
     expect(badId.ok).toBe(false);
   });
 
-  test("grounding validator rejects clinical advice, bad factIds, and stale revisions", () => {
+  test("claim grounding: accepts exact & rounded values; rejects 500 vs 5, single-digit unsupported, wrong entity, wrong unit, failed tool, and scenario leakage", () => {
     const analysis = runSupplyAnalysis(challengeSpec);
+    const stockOut = executeWhitelistedTool(
+      "getStock",
+      { facilityId: "FAC-A", productId: "MED-X" },
+      analysis
+    );
+    const validTrace: ToolCallTrace[] = [
+      {
+        toolName: "getStock",
+        args: { facilityId: "FAC-A", productId: "MED-X" },
+        ok: true,
+        summary: stockOut.summary,
+        evidenceIds: stockOut.evidenceIds,
+        resultData: stockOut.data,
+      },
+    ];
 
-    const clinical = validateGroundedResponse({
-      answer: "You should prescribe 500mg to the patient.",
-      citedFactIds: ["RISK-FAC-A-MED-X"],
-      analysis,
-      toolTrace: [],
-    });
-    expect(clinical.valid).toBe(false);
+    // 1. Correct quantity accepted
+    expect(
+      validateGroundedResponse({
+        answer: "Facility A has 5 tablets of Medicine X available.",
+        citedFactIds: ["RISK-FAC-A-MED-X"],
+        analysis,
+        toolTrace: validTrace,
+      }).valid
+    ).toBe(true);
 
-    const badFact = validateGroundedResponse({
-      answer: "Facility A has 5 tablets remaining.",
-      citedFactIds: ["FACT-DOES-NOT-EXIST"],
-      analysis,
-      toolTrace: [],
-    });
-    expect(badFact.valid).toBe(false);
+    // 2. Valid rounding accepted (3.8d -> 4 days)
+    expect(
+      validateGroundedResponse({
+        answer: "Facility A has 4 days of cover for Medicine X.",
+        citedFactIds: ["RISK-FAC-A-MED-X"],
+        analysis,
+        toolTrace: validTrace,
+      }).valid
+    ).toBe(true);
 
-    const staleRev = validateGroundedResponse({
-      answer: "At revision 999, stock is 5 tablets.",
-      citedFactIds: ["RISK-FAC-A-MED-X"],
-      analysis,
-      toolTrace: [],
+    // 3. 500 claimed against 5 rejected even with valid evidence ID
+    expect(
+      validateGroundedResponse({
+        answer: "Facility A has 500 tablets of Medicine X available.",
+        citedFactIds: ["RISK-FAC-A-MED-X"],
+        analysis,
+        toolTrace: validTrace,
+      }).valid
+    ).toBe(false);
+
+    // 4. Single-digit unsupported quantity rejected when no tool/fact supports it
+    expect(
+      validateGroundedResponse({
+        answer: "Facility A has 7 tablets remaining.",
+        citedFactIds: [],
+        analysis,
+        toolTrace: [],
+      }).valid
+    ).toBe(false);
+
+    // 5. Correct value (100 from FAC-B) attached to wrong facility (FAC-A) rejected
+    const cmpOut = executeWhitelistedTool("compareFacilities", { productId: "MED-X" }, analysis);
+    const cmpTrace: ToolCallTrace[] = [
+      {
+        toolName: "compareFacilities",
+        args: { productId: "MED-X" },
+        ok: true,
+        summary: cmpOut.summary,
+        evidenceIds: cmpOut.evidenceIds,
+        resultData: cmpOut.data,
+      },
+    ];
+    expect(
+      validateGroundedResponse({
+        answer: "Facility A has 100 tablets of Medicine X.",
+        citedFactIds: ["RISK-FAC-A-MED-X", "RISK-FAC-B-MED-X"],
+        analysis,
+        toolTrace: cmpTrace,
+      }).valid
+    ).toBe(false);
+
+    // 6. Wrong unit rejected (5 bottles instead of 5 tablets)
+    expect(
+      validateGroundedResponse({
+        answer: "Facility A has 5 bottles of Medicine X.",
+        citedFactIds: ["RISK-FAC-A-MED-X"],
+        analysis,
+        toolTrace: validTrace,
+      }).valid
+    ).toBe(false);
+
+    // 7. Failed tool support rejected
+    const failedTrace: ToolCallTrace[] = [
+      {
+        toolName: "getStock",
+        args: { facilityId: "FAC-FAKE", productId: "MED-X" },
+        ok: false,
+        summary: "Unknown ID",
+        evidenceIds: [],
+        resultData: { error: "Unknown" },
+      },
+    ];
+    expect(
+      validateGroundedResponse({
+        answer: "Facility A has 5 tablets remaining.",
+        citedFactIds: [],
+        analysis,
+        toolTrace: failedTrace,
+      }).valid
+    ).toBe(false);
+
+    // 8. Scenario-preview factId cannot validate baseline when previewScenario wasn't run
+    expect(
+      validateGroundedResponse({
+        answer: "Facility A has 5 tablets remaining.",
+        citedFactIds: ["PREVIEW-RISK-FAC-A-MED-X"],
+        analysis,
+        toolTrace: validTrace,
+      }).valid
+    ).toBe(false);
+
+    // 9. Clinical advice & stale revision rejected
+    expect(
+      validateGroundedResponse({
+        answer: "You should prescribe 500mg to the patient.",
+        citedFactIds: ["RISK-FAC-A-MED-X"],
+        analysis,
+        toolTrace: validTrace,
+      }).valid
+    ).toBe(false);
+    expect(
+      validateGroundedResponse({
+        answer: "At revision 999, Facility A has 5 tablets.",
+        citedFactIds: ["RISK-FAC-A-MED-X"],
+        analysis,
+        toolTrace: validTrace,
+      }).valid
+    ).toBe(false);
+  });
+
+  test("previewScenario preserves current workspace ledger instead of resetting to seed", () => {
+    const base = runSupplyAnalysis(challengeSpec);
+    const trf = base.transferProposals[0]!;
+    const approved = transitionTransferProposal({
+      state: base.ledger,
+      proposal: trf,
+      action: "approve_transfer",
+      role: "pharmacist",
+      facilities: base.facilities,
+      products: base.products,
+      routes: base.routes,
     });
-    expect(staleRev.valid).toBe(false);
+    expect(approved.ok).toBe(true);
+
+    const updatedAnalysis = runSupplyAnalysis(challengeSpec, approved.state);
+    const prevOut = executeWhitelistedTool(
+      "previewScenario",
+      { supplierDelayDays: 7 },
+      updatedAnalysis
+    );
+    expect(prevOut.ok).toBe(true);
+    // Should preserve revision 2 (approved reservation), not reset to revision 1
+    expect(updatedAnalysis.revision).toBe(2);
+    expect(prevOut.evidenceIds).toContain("PREVIEW-SUMMARY");
   });
 
   test("engine fallback produces grounded answer with tool trace and scenario preview", async () => {

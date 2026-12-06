@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
-import { WorkspaceApp, type EvalSummaryReport } from "@/components/WorkspaceApp";
+import { WorkspaceApp } from "@/components/WorkspaceApp";
+import type { EvalSummaryReport } from "@/components/screens/TrustEvidenceScreen";
 
 function loadEvalReport(): EvalSummaryReport | null {
   try {

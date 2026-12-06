@@ -13,15 +13,20 @@ jest.mock("lucide-react", () => {
   );
 });
 
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { axe, toHaveNoViolations } from "jest-axe";
 import { BrandLogo } from "@/components/BrandLogo";
 import { RiskBadge } from "@/components/RiskBadge";
 import { WorkspaceApp } from "@/components/WorkspaceApp";
+import { WORKSPACE_STORAGE_KEY } from "@/lib/workspace/persistence";
 
 expect.extend(toHaveNoViolations);
 
-describe("MediRadar UI & Accessibility", () => {
+describe("MediRadar UI, Workflow Integration & Accessibility", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
   test("BrandLogo renders full and icon variants with preserved proportions", () => {
     const { container } = render(
       <div>
@@ -46,5 +51,76 @@ describe("MediRadar UI & Accessibility", () => {
     expect(screen.getByText("Simulated Network")).toBeInTheDocument();
     const results = await axe(container);
     expect(results).toHaveNoViolations();
+  });
+
+  test("complete transfer lifecycle (Approve -> Dispatch -> Confirm Receipt) remains accessible after replanning", () => {
+    render(<WorkspaceApp initialEvalReport={null} />);
+
+    // Open Action Workbench
+    fireEvent.click(screen.getAllByRole("button", { name: "Action Workbench" })[0]!);
+    expect(screen.getByRole("heading", { name: "Action Workbench" })).toBeInTheDocument();
+
+    // 1. Pharmacist approves first transfer
+    const approveBtn = screen.getAllByRole("button", { name: "Approve (Reserve)" })[0]!;
+    fireEvent.click(approveBtn);
+    expect(screen.getByText(/approve transfer succeeded/i)).toBeInTheDocument();
+
+    // 2. Switch role to Store Manager and dispatch
+    const roleSelect = screen.getByLabelText("Demo Role:");
+    fireEvent.change(roleSelect, { target: { value: "store_manager" } });
+    const dispatchBtn = screen.getAllByRole("button", { name: "Dispatch Shipment" })[0]!;
+    fireEvent.click(dispatchBtn);
+    expect(screen.getByText(/dispatch transfer succeeded/i)).toBeInTheDocument();
+
+    // 3. Confirm Receipt MUST still be visible on the workbench (not erased by replanning!)
+    const receiveBtn = screen.getAllByRole("button", { name: "Confirm Receipt" })[0]!;
+    expect(receiveBtn).toBeInTheDocument();
+    fireEvent.click(receiveBtn);
+    expect(screen.getByText(/receive transfer succeeded/i)).toBeInTheDocument();
+
+    // 4. Completed record appears in Completed & Closed Workflow History
+    expect(screen.getByText(/Completed & Closed Workflow History/i)).toBeInTheDocument();
+  });
+
+  test("recovers safely from corrupted localStorage workspace payload", () => {
+    localStorage.setItem(WORKSPACE_STORAGE_KEY, "{corrupt json!!!");
+    render(<WorkspaceApp initialEvalReport={null} />);
+    expect(screen.getByText(/Recovered safely from corrupted saved workspace data/i)).toBeInTheDocument();
+  });
+
+  test("AI assistant sends current workspace ledger and clears stale answer when scenario changes", async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        answer: "Facility A has 5 tablets remaining.",
+        providerUsed: "engine",
+        modelUsed: "deterministic-engine",
+        latencyMs: 5,
+        revision: 1,
+        evidenceIds: ["RISK-FAC-A-MED-X"],
+        toolTrace: [],
+        groundingPassed: true,
+        limitations: [],
+      }),
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    render(<WorkspaceApp initialEvalReport={null} />);
+    const input = screen.getByLabelText(/Ask about stockout risk/i);
+    fireEvent.change(input, { target: { value: "Check Medicine X" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Facility A has 5 tablets remaining.")).toBeInTheDocument();
+    });
+
+    // Verify ledger was included in the POST body
+    const sentBody = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(sentBody.ledger).toBeDefined();
+    expect(sentBody.ledger.asOfDate).toBe("2026-12-06");
+
+    // Switch scenario preset -> stale AI answer must be cleared
+    fireEvent.click(screen.getByRole("button", { name: "Blocked / Infeasible Case" }));
+    expect(screen.queryByText("Facility A has 5 tablets remaining.")).not.toBeInTheDocument();
   });
 });

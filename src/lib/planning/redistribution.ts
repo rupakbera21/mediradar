@@ -409,7 +409,7 @@ export function buildRedistributionPlan(params: {
       ];
 
       proposals.push({
-        id: `TRF-${proposals.length + 1}-${cand.donorId.replace("FAC-", "")}-${need.facilityId.replace("FAC-", "")}`,
+        id: `TRF-${cand.donorId.replace("FAC-", "")}-${need.facilityId.replace("FAC-", "")}-${need.productId}-${cand.batchId}`,
         donorFacilityId: cand.donorId,
         recipientFacilityId: need.facilityId,
         productId: need.productId,

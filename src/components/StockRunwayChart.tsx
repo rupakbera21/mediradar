@@ -304,6 +304,7 @@ export function StockRunwayChart({
 
         <button
           type="button"
+          aria-expanded={showTech}
           onClick={() => setShowTech((s) => !s)}
           className="mt-1.5 inline-flex items-center gap-1 text-[var(--brand-teal)] font-medium hover:underline"
         >

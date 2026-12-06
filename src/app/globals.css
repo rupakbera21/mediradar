@@ -10,6 +10,11 @@
   --text-secondary: #53627a;
   --brand-teal: #0b7285;
   --brand-teal-hover: #095c6b;
+  --btn-primary-bg: #0b7285;
+  --btn-primary-hover: #095c6b;
+  --btn-primary-fg: #ffffff;
+  --btn-ok-bg: #0e7449;
+  --btn-ok-fg: #ffffff;
   --status-warn: #9a5b00;
   --status-warn-bg: #fef7e6;
   --status-crit: #b42318;
@@ -29,6 +34,11 @@
   --text-secondary: #9fb0c7;
   --brand-teal: #35b8af;
   --brand-teal-hover: #2aa39b;
+  --btn-primary-bg: #35b8af;
+  --btn-primary-hover: #2aa39b;
+  --btn-primary-fg: #07131e;
+  --btn-ok-bg: #34d399;
+  --btn-ok-fg: #07131e;
   --status-warn: #f5b841;
   --status-warn-bg: rgba(245, 184, 65, 0.14);
   --status-crit: #f97066;

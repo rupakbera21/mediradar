@@ -1,13 +1,18 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Send, ShieldCheck, Wrench } from "lucide-react";
-import type { ScenarioSpec } from "@/types/domain";
+import type { PurchaseProposal, ScenarioSpec, TransferProposal } from "@/types/domain";
 import type { GroundedAiResponse } from "@/lib/ai/grounding";
+import type { LedgerState } from "@/lib/inventory/ledger";
 
 interface AiAssistantPanelProps {
   spec: ScenarioSpec;
-  onApplyScenarioPatch: (patch: Partial<ScenarioSpec>) => void;
+  ledger: LedgerState;
+  committedTransfers: TransferProposal[];
+  committedPurchases: PurchaseProposal[];
+  contextKey: string;
+  onApplyScenarioPatch: (patch: Partial<ScenarioSpec>, expectedContextKey: string) => void;
 }
 
 const SUGGESTED_QUESTIONS = [
@@ -20,20 +25,50 @@ const SUGGESTED_QUESTIONS = [
 
 export function AiAssistantPanel({
   spec,
+  ledger,
+  committedTransfers,
+  committedPurchases,
+  contextKey,
   onApplyScenarioPatch,
 }: AiAssistantPanelProps) {
   const [question, setQuestion] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [response, setResponse] = useState<GroundedAiResponse | null>(null);
+  const [responseContextKey, setResponseContextKey] = useState<string | null>(null);
   const [showTrace, setShowTrace] = useState(false);
+
+  const abortRef = useRef<AbortController | null>(null);
+  const activeContextRef = useRef(contextKey);
+  activeContextRef.current = contextKey;
+
+  // Abort in-flight requests and clear stale answers when workspace context changes
+  useEffect(() => {
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+    setLoading(false);
+    setResponse(null);
+    setResponseContextKey(null);
+    setError(null);
+  }, [contextKey]);
 
   async function askAssistant(q: string) {
     const trimmed = q.trim();
     if (!trimmed) return;
+
+    if (abortRef.current) {
+      abortRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const requestContextKey = contextKey;
+
     setLoading(true);
     setError(null);
     setResponse(null);
+    setResponseContextKey(null);
 
     const task =
       trimmed.toLowerCase().includes("what if") ||
@@ -45,19 +80,43 @@ export function AiAssistantPanel({
       const res = await fetch("/api/ai", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ task, question: trimmed, spec }),
+        body: JSON.stringify({
+          task,
+          question: trimmed,
+          spec,
+          ledger,
+          committedTransfers,
+          committedPurchases,
+        }),
+        signal: controller.signal,
       });
       if (!res.ok) {
         throw new Error(`Request failed (${res.status})`);
       }
       const data = (await res.json()) as GroundedAiResponse;
+      // Ignore obsolete responses if workspace context changed mid-flight
+      if (activeContextRef.current !== requestContextKey) {
+        return;
+      }
       setResponse(data);
+      setResponseContextKey(requestContextKey);
     } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") {
+        return;
+      }
+      if (activeContextRef.current !== requestContextKey) {
+        return;
+      }
       setError(err instanceof Error ? err.message : "Assistant request failed");
     } finally {
-      setLoading(false);
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setLoading(false);
+      }
     }
   }
+
+  const isCurrentContext = responseContextKey === contextKey;
 
   return (
     <section
@@ -113,12 +172,16 @@ export function AiAssistantPanel({
         <button
           type="submit"
           disabled={loading || question.trim().length < 2}
-          className="inline-flex items-center gap-1.5 rounded bg-[var(--brand-teal)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--brand-teal-hover)] disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded bg-[var(--btn-primary-bg)] px-3 py-1.5 text-xs font-semibold text-[var(--btn-primary-fg)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-50"
         >
           <Send className="h-3.5 w-3.5" aria-hidden="true" />
           <span>{loading ? "Analyzing..." : "Ask"}</span>
         </button>
       </form>
+
+      <div aria-live="polite" className="sr-only">
+        {loading ? "Analyzing inventory context..." : response ? "Assistant response ready." : ""}
+      </div>
 
       {error && (
         <div
@@ -135,7 +198,7 @@ export function AiAssistantPanel({
             {response.answer}
           </div>
 
-          {response.parsedScenarioPatch && (
+          {response.parsedScenarioPatch && isCurrentContext && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--brand-teal)] bg-[var(--bg-surface)] p-2 text-xs">
               <span>
                 Previewed scenario: demand x{response.parsedScenarioPatch.demandMultiplier ?? 1},
@@ -143,8 +206,10 @@ export function AiAssistantPanel({
               </span>
               <button
                 type="button"
-                onClick={() => onApplyScenarioPatch(response.parsedScenarioPatch!)}
-                className="rounded bg-[var(--brand-teal)] px-2.5 py-1 font-semibold text-white hover:bg-[var(--brand-teal-hover)]"
+                onClick={() =>
+                  onApplyScenarioPatch(response.parsedScenarioPatch!, responseContextKey!)
+                }
+                className="rounded bg-[var(--btn-primary-bg)] px-2.5 py-1 font-semibold text-[var(--btn-primary-fg)] hover:bg-[var(--btn-primary-hover)]"
               >
                 Apply to Scenario Lab
               </button>
@@ -166,6 +231,7 @@ export function AiAssistantPanel({
 
             <button
               type="button"
+              aria-expanded={showTrace}
               onClick={() => setShowTrace((s) => !s)}
               className="inline-flex items-center gap-1 font-medium text-[var(--brand-teal)] hover:underline"
             >

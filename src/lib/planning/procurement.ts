@@ -193,7 +193,7 @@ export function buildProcurementPlan(params: {
     }
 
     proposals.push({
-      id: `PUR-${proposals.length + 1}-${item.facilityId.replace("FAC-", "")}-${item.product.id}`,
+      id: `PUR-${item.facilityId.replace("FAC-", "")}-${item.product.id}`,
       facilityId: item.facilityId,
       productId: item.product.id,
       quantity: allocatedQty,
