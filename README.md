@@ -55,6 +55,15 @@ Copy `.env.example` to `.env.local` (or edit `.env.local` created during setup):
 5. **AI Assistant & Scenario Lab**: Ask *"What if the supplier is 7 days late?"* in the assistant panel, inspect the tool trace, and click **Apply to Scenario Lab** to compare baseline vs. counterfactual.
 6. **Trust & Evidence**: Open **Trust & Evidence** to inspect the synthetic evaluation metrics and conservation invariants.
 
+## Evaluation & Forecasting Results (Synthetic Data)
+All evaluation metrics are computed on **synthetic** district data (`npm run eval`, [EVALUATION.md](docs/EVALUATION.md)):
+- **Intermittent-demand baseline comparison** (308 held-out observations, ~72% zero days / ~28% burst days): daily WAPE exceeds 100% for all smooth daily-mean point forecasts because each zero day incurs `|0 - mean|` error:
+  - `croston_sba`: MAE `2.177`, WAPE `124.4%`
+  - `moving_average` (14-day): MAE `2.073`, WAPE `118.5%`
+  - `seasonal_naive`: MAE `2.399`, WAPE `137.1%`
+- **Interval-coverage limitation**: Smooth series report `99.1%` P10–P90 empirical coverage because coverage measures discrete integer `dispensedUnits` falling inside `[Math.floor(P10), Math.ceil(P90)]` with a `0.35` minimum `stdDev` floor on low-count uniform-noise series (`0.75–1.25×`), which is wider than a continuous 80% normal interval.
+- **20-seed paired policy evaluation**: Over 14 days with identical latent demand draws, independent replenishment averaged `1219.5` unmet units (`78.06%` fill rate) vs. coordinated redistribution `371.6` unmet units (`93.31%` fill rate, `48.4` mean transfers).
+
 ## Limitations
 - All data, facilities, routes, and priority classes are synthetic.
 - Local demo roles and `localStorage` persistence demonstrate authorization workflow, not production multi-user security or tamper-proof auditing.
