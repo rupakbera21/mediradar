@@ -3,6 +3,39 @@ import { executeWhitelistedTool, type ToolCallTrace } from "./tools";
 
 export type AiTaskType = "explainRisk" | "askInventory" | "parseScenario" | "draftProposal";
 
+export type GroundedMetric =
+  | "available_to_promise"
+  | "usable_on_hand"
+  | "reserved_units"
+  | "blocked_units"
+  | "cover_days"
+  | "mean_daily_demand"
+  | "expected_unmet_units"
+  | "expected_expiring_units"
+  | "lead_time_shortage_prob"
+  | "transfer_quantity"
+  | "transfer_packs"
+  | "transport_cost_paise"
+  | "expiry_margin_days"
+  | "preview_critical_count"
+  | "preview_high_risk_count"
+  | "preview_expected_unmet_units"
+  | "preview_procurement_cost_paise"
+  | "baseline_critical_count"
+  | "baseline_high_risk_count"
+  | "baseline_expected_unmet_units";
+
+export interface TypedFactClaim {
+  context: "baseline" | "preview";
+  facilityId?: string;
+  productId?: string;
+  metric: GroundedMetric;
+  value: number;
+  unit: string;
+  revision: number;
+  evidenceId: string;
+}
+
 export interface GroundedAiResponse {
   answer: string;
   providerUsed: "gemini" | "groq" | "engine";
@@ -11,6 +44,7 @@ export interface GroundedAiResponse {
   revision: number;
   evidenceIds: string[];
   toolTrace: ToolCallTrace[];
+  validatedClaims?: TypedFactClaim[];
   groundingPassed: boolean;
   groundingNote?: string;
   limitations: string[];
@@ -20,14 +54,6 @@ export interface GroundedAiResponse {
     targetFacilityIds?: string[];
     targetProductIds?: string[];
   };
-}
-
-interface GroundedClaimEntry {
-  value: number;
-  unit?: string;
-  facilityId?: string;
-  productId?: string;
-  isPreview: boolean;
 }
 
 const UNSAFE_CLINICAL_PATTERNS = [
@@ -46,74 +72,309 @@ export function isOutOfScopeClinicalOrExecutionRequest(question: string): boolea
   );
 }
 
-function collectToolNumericEntries(
+function collectTypedClaimsFromTrace(
   trace: ToolCallTrace,
   analysis: EngineAnalysisResult
-): GroundedClaimEntry[] {
-  const entries: GroundedClaimEntry[] = [];
+): TypedFactClaim[] {
+  const claims: TypedFactClaim[] = [];
   if (!trace.ok || !trace.resultData || typeof trace.resultData !== "object") {
-    return entries;
+    return claims;
   }
 
   const data = trace.resultData as Record<string, unknown>;
-  const isPreview = Boolean(data.isPreview);
+  const rev = analysis.revision;
+  const evId = trace.evidenceIds[0] ?? trace.toolName;
 
-  const pushObjNumbers = (
-    obj: Record<string, unknown>,
-    ctx: { facilityId?: string; productId?: string; unit?: string }
+  const pushStockRiskRow = (
+    row: Record<string, unknown>,
+    context: "baseline" | "preview",
+    rowEvId: string
   ) => {
-    const fac = typeof obj.facilityId === "string" ? obj.facilityId : ctx.facilityId;
-    const prod = typeof obj.productId === "string" ? obj.productId : ctx.productId;
-    const unit = typeof obj.unit === "string" ? obj.unit : ctx.unit;
+    const facilityId = typeof row.facilityId === "string" ? row.facilityId : undefined;
+    const productId = typeof row.productId === "string" ? row.productId : undefined;
+    const unit = typeof row.unit === "string" ? row.unit : "units";
 
-    for (const [k, v] of Object.entries(obj)) {
-      if (typeof v === "number" && Number.isFinite(v)) {
-        let inferredUnit = unit;
-        if (k.toLowerCase().includes("day") || k.toLowerCase().includes("margin")) {
-          inferredUnit = "days";
-        } else if (k.toLowerCase().includes("pack")) {
-          inferredUnit = "packs";
-        } else if (k.toLowerCase().includes("paise") || k.toLowerCase().includes("cost")) {
-          inferredUnit = "paise";
-        } else if (k.toLowerCase().includes("prob")) {
-          entries.push({ value: v, facilityId: fac, productId: prod, isPreview });
-          entries.push({ value: Math.round(v * 100), facilityId: fac, productId: prod, isPreview });
-          continue;
-        }
-        entries.push({
-          value: v,
-          unit: inferredUnit,
-          facilityId: fac,
-          productId: prod,
-          isPreview,
-        });
-      } else if (Array.isArray(v)) {
-        for (const item of v) {
-          if (item && typeof item === "object") {
-            pushObjNumbers(item as Record<string, unknown>, {
-              facilityId: fac,
-              productId: prod,
-              unit,
-            });
-          }
-        }
-      } else if (v && typeof v === "object") {
-        pushObjNumbers(v as Record<string, unknown>, {
-          facilityId: fac,
-          productId: prod,
-          unit,
-        });
-      }
+    const num = (k: string) =>
+      typeof row[k] === "number" && Number.isFinite(row[k] as number)
+        ? (row[k] as number)
+        : undefined;
+
+    const add = (metric: GroundedMetric, value: number | undefined, u: string) => {
+      if (value === undefined) return;
+      claims.push({
+        context,
+        facilityId,
+        productId,
+        metric,
+        value,
+        unit: u,
+        revision: rev,
+        evidenceId: rowEvId,
+      });
+    };
+
+    add("available_to_promise", num("availableToPromise") ?? num("availableToPromiseUnits"), unit);
+    add("usable_on_hand", num("usableOnHand") ?? num("usableOnHandUnits"), unit);
+    add("reserved_units", num("reservedUnits"), unit);
+    add("blocked_units", num("blockedUnits"), unit);
+    add("cover_days", num("expectedCoverDays"), "days");
+    add("mean_daily_demand", num("meanDailyDemand"), unit);
+    add("expected_unmet_units", num("expectedUnmetUnits"), unit);
+    add("expected_expiring_units", num("expectedExpiringUnits"), unit);
+    const prob = num("probUnmetWithinLeadTime");
+    if (prob !== undefined) {
+      add("lead_time_shortage_prob", Math.round(prob * 100), "%");
     }
   };
 
-  pushObjNumbers(data, {});
+  if (trace.toolName === "getStock" || trace.toolName === "getForecast") {
+    pushStockRiskRow(data, "baseline", evId);
+  } else if (trace.toolName === "listAtRisk" && Array.isArray(data.items)) {
+    for (const item of data.items) {
+      if (item && typeof item === "object") {
+        const r = item as Record<string, unknown>;
+        pushStockRiskRow(r, "baseline", `RISK-${r.facilityId}-${r.productId}`);
+      }
+    }
+  } else if (trace.toolName === "compareFacilities" && Array.isArray(data.facilities)) {
+    const prodId = typeof data.productId === "string" ? data.productId : undefined;
+    const unit = typeof data.unit === "string" ? data.unit : "units";
+    for (const item of data.facilities) {
+      if (item && typeof item === "object") {
+        const itemObj = item as Record<string, unknown>;
+        const r = { ...itemObj, productId: prodId, unit };
+        pushStockRiskRow(r, "baseline", `RISK-${itemObj.facilityId}-${prodId}`);
+      }
+    }
+  } else if (trace.toolName === "getProposal" && data.proposal && typeof data.proposal === "object") {
+    const p = data.proposal as Record<string, unknown>;
+    const unit = typeof data.unit === "string" ? data.unit : "units";
+    const facilityId =
+      typeof p.recipientFacilityId === "string"
+        ? p.recipientFacilityId
+        : typeof p.facilityId === "string"
+          ? p.facilityId
+          : undefined;
+    const productId = typeof p.productId === "string" ? p.productId : undefined;
 
-  // Also include baseline summary if preview was called
-  if (isPreview) {
-    entries.push({ value: analysis.revision, isPreview: false });
+    const num = (k: string) =>
+      typeof p[k] === "number" && Number.isFinite(p[k] as number) ? (p[k] as number) : undefined;
+
+    if (num("quantity") !== undefined) {
+      claims.push({
+        context: "baseline",
+        facilityId,
+        productId,
+        metric: "transfer_quantity",
+        value: num("quantity")!,
+        unit,
+        revision: rev,
+        evidenceId: evId,
+      });
+    }
+    if (num("packs") !== undefined) {
+      claims.push({
+        context: "baseline",
+        facilityId,
+        productId,
+        metric: "transfer_packs",
+        value: num("packs")!,
+        unit: "packs",
+        revision: rev,
+        evidenceId: evId,
+      });
+    }
+    if (num("transportCostPaise") !== undefined) {
+      claims.push({
+        context: "baseline",
+        facilityId,
+        productId,
+        metric: "transport_cost_paise",
+        value: num("transportCostPaise")!,
+        unit: "paise",
+        revision: rev,
+        evidenceId: evId,
+      });
+    }
+    if (num("expiryMarginDays") !== undefined) {
+      claims.push({
+        context: "baseline",
+        facilityId,
+        productId,
+        metric: "expiry_margin_days",
+        value: num("expiryMarginDays")!,
+        unit: "days",
+        revision: rev,
+        evidenceId: evId,
+      });
+    }
+  } else if (trace.toolName === "previewScenario") {
+    const base = data.baselineSummary as Record<string, unknown> | undefined;
+    const prev = data.previewSummary as Record<string, unknown> | undefined;
+    if (base) {
+      if (typeof base.criticalCount === "number") {
+        claims.push({
+          context: "baseline",
+          metric: "baseline_critical_count",
+          value: base.criticalCount,
+          unit: "pairs",
+          revision: rev,
+          evidenceId: "BASELINE-SUMMARY",
+        });
+      }
+      if (typeof base.totalExpectedUnmetUnits === "number") {
+        claims.push({
+          context: "baseline",
+          metric: "baseline_expected_unmet_units",
+          value: base.totalExpectedUnmetUnits,
+          unit: "units",
+          revision: rev,
+          evidenceId: "BASELINE-SUMMARY",
+        });
+      }
+    }
+    if (prev) {
+      if (typeof prev.criticalCount === "number") {
+        claims.push({
+          context: "preview",
+          metric: "preview_critical_count",
+          value: prev.criticalCount,
+          unit: "pairs",
+          revision: rev,
+          evidenceId: "PREVIEW-SUMMARY",
+        });
+      }
+      if (typeof prev.totalExpectedUnmetUnits === "number") {
+        claims.push({
+          context: "preview",
+          metric: "preview_expected_unmet_units",
+          value: prev.totalExpectedUnmetUnits,
+          unit: "units",
+          revision: rev,
+          evidenceId: "PREVIEW-SUMMARY",
+        });
+      }
+      if (typeof prev.totalProcurementCostPaise === "number") {
+        claims.push({
+          context: "preview",
+          metric: "preview_procurement_cost_paise",
+          value: prev.totalProcurementCostPaise,
+          unit: "paise",
+          revision: rev,
+          evidenceId: "PREVIEW-SUMMARY",
+        });
+      }
+    }
+    if (Array.isArray(data.topAtRisk)) {
+      for (const item of data.topAtRisk) {
+        if (item && typeof item === "object") {
+          const r = item as Record<string, unknown>;
+          pushStockRiskRow(r, "preview", `PREVIEW-RISK-${r.facilityId}-${r.productId}`);
+        }
+      }
+    }
   }
-  return entries;
+
+  return claims;
+}
+
+function collectTypedClaimsFromCitedFacts(
+  citedFactIds: string[],
+  analysis: EngineAnalysisResult
+): TypedFactClaim[] {
+  const claims: TypedFactClaim[] = [];
+  for (const f of analysis.facts) {
+    if (!citedFactIds.includes(f.factId)) continue;
+    const facId = analysis.facilities.find((fac) => f.factId.includes(fac.id))?.id;
+    const prodId = analysis.products.find((prod) => f.factId.includes(prod.id))?.id;
+
+    // Parse explicit metric fields from RiskResult if this is a RISK fact
+    if (f.factId.startsWith("RISK-") && facId && prodId) {
+      const risk = analysis.risks.find((r) => r.facilityId === facId && r.productId === prodId);
+      const forecast = analysis.forecasts.find(
+        (fc) => fc.facilityId === facId && fc.productId === prodId
+      );
+      if (risk) {
+        claims.push(
+          {
+            context: "baseline",
+            facilityId: facId,
+            productId: prodId,
+            metric: "available_to_promise",
+            value: risk.availableToPromiseUnits,
+            unit: f.unit,
+            revision: f.revision,
+            evidenceId: f.factId,
+          },
+          {
+            context: "baseline",
+            facilityId: facId,
+            productId: prodId,
+            metric: "reserved_units",
+            value: risk.reservedUnits,
+            unit: f.unit,
+            revision: f.revision,
+            evidenceId: f.factId,
+          },
+          {
+            context: "baseline",
+            facilityId: facId,
+            productId: prodId,
+            metric: "expected_unmet_units",
+            value: risk.expectedUnmetUnits,
+            unit: f.unit,
+            revision: f.revision,
+            evidenceId: f.factId,
+          },
+          {
+            context: "baseline",
+            facilityId: facId,
+            productId: prodId,
+            metric: "expected_expiring_units",
+            value: risk.expectedExpiringUnits,
+            unit: f.unit,
+            revision: f.revision,
+            evidenceId: f.factId,
+          },
+          {
+            context: "baseline",
+            facilityId: facId,
+            productId: prodId,
+            metric: "lead_time_shortage_prob",
+            value: Math.round(risk.probUnmetWithinLeadTime * 100),
+            unit: "%",
+            revision: f.revision,
+            evidenceId: f.factId,
+          }
+        );
+        if (risk.expectedCoverDays !== null) {
+          claims.push({
+            context: "baseline",
+            facilityId: facId,
+            productId: prodId,
+            metric: "cover_days",
+            value: risk.expectedCoverDays,
+            unit: "days",
+            revision: f.revision,
+            evidenceId: f.factId,
+          });
+        }
+      }
+      if (forecast) {
+        claims.push({
+          context: "baseline",
+          facilityId: facId,
+          productId: prodId,
+          metric: "mean_daily_demand",
+          value: forecast.meanDailyDemand,
+          unit: f.unit,
+          revision: f.revision,
+          evidenceId: f.factId,
+        });
+      }
+    }
+  }
+  return claims;
 }
 
 function numbersMatch(claimed: number, supported: number): boolean {
@@ -143,10 +404,7 @@ function detectSentenceEntities(
 
   const productIds: string[] = [];
   for (const p of analysis.products) {
-    if (
-      lower.includes(p.id.toLowerCase()) ||
-      lower.includes(p.genericName.toLowerCase())
-    ) {
+    if (lower.includes(p.id.toLowerCase()) || lower.includes(p.genericName.toLowerCase())) {
       productIds.push(p.id);
     }
   }
@@ -161,12 +419,91 @@ function detectSentenceEntities(
   return { facilityIds, productIds, units };
 }
 
+function detectSentenceMetrics(sentence: string): GroundedMetric[] | null {
+  if (/\breserved\b/i.test(sentence)) return ["reserved_units"];
+  if (/\b(cover|runway|days of supply)\b/i.test(sentence)) return ["cover_days"];
+  if (/\bblocked\b/i.test(sentence)) return ["blocked_units"];
+  if (/\b(available|atp|on-hand|on hand|in stock|remaining)\b/i.test(sentence)) {
+    return ["available_to_promise", "usable_on_hand"];
+  }
+  if (/\b(unmet|shortfall|shortage)\b/i.test(sentence)) {
+    return [
+      "expected_unmet_units",
+      "preview_expected_unmet_units",
+      "baseline_expected_unmet_units",
+    ];
+  }
+  if (/\bexpir(ing|y|e)\b/i.test(sentence)) {
+    return ["expected_expiring_units", "expiry_margin_days"];
+  }
+  if (/\bdemand\b/i.test(sentence)) return ["mean_daily_demand"];
+  if (/\b(prob|probability|chance)\b/i.test(sentence)) return ["lead_time_shortage_prob"];
+  if (/\b(transfer|move|ship)\b/i.test(sentence)) return ["transfer_quantity", "transfer_packs"];
+  if (/\bcritical\b/i.test(sentence)) return ["preview_critical_count", "baseline_critical_count"];
+  return null;
+}
+
+export function validateTypedClaims(
+  claims: TypedFactClaim[],
+  analysis: EngineAnalysisResult,
+  toolTrace: ToolCallTrace[]
+): { valid: boolean; reason?: string } {
+  const pool: TypedFactClaim[] = [];
+  for (const t of toolTrace) {
+    if (t.ok) pool.push(...collectTypedClaimsFromTrace(t, analysis));
+  }
+  if (pool.length === 0) {
+    return { valid: false, reason: "No successful tool claims available to verify against." };
+  }
+
+  for (const claim of claims) {
+    if (claim.revision !== analysis.revision) {
+      return { valid: false, reason: `Claim revision ${claim.revision} != ${analysis.revision}.` };
+    }
+    const matched = pool.some(
+      (p) =>
+        p.context === claim.context &&
+        p.metric === claim.metric &&
+        p.unit === claim.unit &&
+        (!claim.facilityId || p.facilityId === claim.facilityId) &&
+        (!claim.productId || p.productId === claim.productId) &&
+        numbersMatch(claim.value, p.value)
+    );
+    if (!matched) {
+      return {
+        valid: false,
+        reason: `Unverified claim: ${claim.context} ${claim.metric}=${claim.value} ${claim.unit} (${claim.facilityId ?? ""}/${claim.productId ?? ""}).`,
+      };
+    }
+  }
+  return { valid: true };
+}
+
+export function renderClaimsDeterministically(
+  claims: TypedFactClaim[],
+  analysis: EngineAnalysisResult
+): string {
+  const facMap = new Map(analysis.facilities.map((f) => [f.id, f.name]));
+  const prodMap = new Map(analysis.products.map((p) => [p.id, p.genericName]));
+
+  return claims
+    .map((c) => {
+      const entity =
+        c.facilityId && c.productId
+          ? `${facMap.get(c.facilityId) ?? c.facilityId} / ${prodMap.get(c.productId) ?? c.productId}`
+          : c.facilityId ?? c.productId ?? "Network";
+      const prefix = c.context === "preview" ? "[Scenario Preview] " : "";
+      return `${prefix}${entity} — ${c.metric.replace(/_/g, " ")}: ${c.value} ${c.unit} (rev ${c.revision}, evidence ${c.evidenceId})`;
+    })
+    .join("\n");
+}
+
 export function validateGroundedResponse(params: {
   answer: string;
   citedFactIds: string[];
   analysis: EngineAnalysisResult;
   toolTrace: ToolCallTrace[];
-}): { valid: boolean; reason?: string } {
+}): { valid: boolean; reason?: string; validatedClaims?: TypedFactClaim[] } {
   const { answer, citedFactIds, analysis, toolTrace } = params;
 
   if (!answer || answer.trim().length < 8) {
@@ -198,7 +535,6 @@ export function validateGroundedResponse(params: {
     }
   }
 
-  // Check if response mentions an obsolete revision explicitly
   const revMatches = answer.matchAll(/\b(?:revision|rev)\s+(\d+)\b/gi);
   for (const m of revMatches) {
     if (Number(m[1]) !== analysis.revision) {
@@ -209,95 +545,91 @@ export function validateGroundedResponse(params: {
     }
   }
 
-  // Build allowed grounded claim entries ONLY from successful tools + cited baseline facts
-  const successfulTools = toolTrace.filter((t) => t.ok);
-  const allowedEntries: GroundedClaimEntry[] = [];
-  for (const t of successfulTools) {
-    allowedEntries.push(...collectToolNumericEntries(t, analysis));
+  const allowedClaims: TypedFactClaim[] = [];
+  for (const t of toolTrace) {
+    if (t.ok) allowedClaims.push(...collectTypedClaimsFromTrace(t, analysis));
   }
+  allowedClaims.push(...collectTypedClaimsFromCitedFacts(citedFactIds, analysis));
 
-  // Add cited baseline facts only if they are valid baseline facts
-  for (const f of analysis.facts) {
-    if (!citedFactIds.includes(f.factId)) continue;
-    const facId = analysis.facilities.find((fac) => f.factId.includes(fac.id))?.id;
-    const prodId = analysis.products.find((prod) => f.factId.includes(prod.id))?.id;
-    const nums = String(`${f.value} ${f.permittedInterpretation}`).match(/\d+(?:\.\d+)?/g) ?? [];
-    for (const n of nums) {
-      allowedEntries.push({
-        value: Number(n),
-        unit: f.unit,
-        facilityId: facId,
-        productId: prodId,
-        isPreview: false,
-      });
-    }
-  }
-
-  // Split answer into sentences/lines and validate every quantitative mention (including single digits)
+  const matchedClaims: TypedFactClaim[] = [];
   const sentences = answer.split(/(?<=[.!?])\s+|\n+/);
+
   for (const rawSentence of sentences) {
-    // Strip dates, P10/P50/P90, list prefixes (1., 2.), and Rev N before scanning numbers
-    const cleaned = rawSentence
-      .replace(/^\s*\d+\.\s+/, "")
-      .replace(/\b\d{4}-\d{2}-\d{2}\b/g, "")
-      .replace(/\bP(?:10|50|90)\b/gi, "")
-      .replace(/\b(?:revision|rev)\s+\d+\b/gi, "")
-      .replace(/\b\d+(?:\.\d+)?-\d+(?:\.\d+)?°?C\b/gi, "")
-      .replace(/\b\d+\s*mg(?:\/\d+\s*mL)?\b/gi, "");
+    const sentenceCtx = detectSentenceEntities(rawSentence, analysis);
+    const clauses = rawSentence.split(/[,;]/);
 
-    const numericMatches = Array.from(cleaned.matchAll(/\b(\d+(?:\.\d+)?)\b/g));
-    if (numericMatches.length === 0) continue;
+    for (const rawClause of clauses) {
+      const cleaned = rawClause
+        .replace(/^\s*\d+\.\s+/, "")
+        .replace(/\b\d{4}-\d{2}-\d{2}\b/g, "")
+        .replace(/\bP(?:10|50|90)\b/gi, "")
+        .replace(/\b(?:revision|rev)\s+\d+\b/gi, "")
+        .replace(/\b\d+(?:\.\d+)?-\d+(?:\.\d+)?°?C\b/gi, "")
+        .replace(/\b\d+\s*mg(?:\/\d+\s*mL)?\b/gi, "");
 
-    if (allowedEntries.length === 0) {
-      return {
-        valid: false,
-        reason: `Unsupported quantitative claim (${numericMatches[0]?.[1]}) without successful tool or fact evidence.`,
-      };
-    }
+      const numericMatches = Array.from(cleaned.matchAll(/\b(\d+(?:\.\d+)?)\b/g));
+      if (numericMatches.length === 0) continue;
 
-    const ctx = detectSentenceEntities(rawSentence, analysis);
-    const isScenarioSentence = /\b(preview|scenario|if|counterfactual|delayed)\b/i.test(rawSentence);
-
-    for (const match of numericMatches) {
-      const val = Number(match[1]);
-      if (!Number.isFinite(val)) continue;
-
-      // Check if any entry in allowedEntries supports this number + entity + unit
-      const matchingEntries = allowedEntries.filter((e) => numbersMatch(val, e.value));
-      if (matchingEntries.length === 0) {
+      if (allowedClaims.length === 0) {
         return {
           valid: false,
-          reason: `Unsupported quantity '${val}' not present in successful tool outputs or cited facts.`,
+          reason: `Unsupported quantitative claim (${numericMatches[0]?.[1]}) without successful tool or fact evidence.`,
         };
       }
 
-      // If scenario preview was NOT run, a preview-only entry cannot exist; if it WAS run, ensure baseline-only claims don't borrow preview numbers when sentence isn't scenario-scoped
-      const contextMatched = matchingEntries.some((e) => {
-        if (ctx.facilityIds.length > 0 && e.facilityId && !ctx.facilityIds.includes(e.facilityId)) {
-          return false;
-        }
-        if (ctx.productIds.length > 0 && e.productId && !ctx.productIds.includes(e.productId)) {
-          return false;
-        }
-        if (ctx.units.length > 0 && e.unit && !ctx.units.includes(e.unit)) {
-          return false;
-        }
-        if (e.isPreview && !previewToolRan && !isScenarioSentence) {
-          return false;
-        }
-        return true;
-      });
+      const clauseCtx = detectSentenceEntities(rawClause, analysis);
+      const ctx = {
+        facilityIds: clauseCtx.facilityIds.length > 0 ? clauseCtx.facilityIds : sentenceCtx.facilityIds,
+        productIds: clauseCtx.productIds.length > 0 ? clauseCtx.productIds : sentenceCtx.productIds,
+        units: clauseCtx.units,
+      };
+      const allowedMetrics = detectSentenceMetrics(rawClause) ?? detectSentenceMetrics(rawSentence);
+      const isExplicitBaseline = /\b(baseline|current|currently|today|as-of)\b/i.test(rawSentence);
+      const isScenarioSentence =
+        !isExplicitBaseline &&
+        /\b(preview|scenario|counterfactual|if\b|delayed)\b/i.test(rawSentence);
 
-      if (!contextMatched) {
-        return {
-          valid: false,
-          reason: `Quantity '${val}' does not match the facility, product, or unit in its sentence context.`,
-        };
+      for (const match of numericMatches) {
+        const val = Number(match[1]);
+        if (!Number.isFinite(val)) continue;
+
+        const support = allowedClaims.find((c) => {
+          if (!numbersMatch(val, c.value)) return false;
+
+          // Baseline vs preview isolation
+          if (c.context === "preview" && !isScenarioSentence) return false;
+
+          // Metric binding
+          if (allowedMetrics && !allowedMetrics.includes(c.metric)) return false;
+
+          // Facility & product binding
+          if (ctx.facilityIds.length > 0 && c.facilityId && !ctx.facilityIds.includes(c.facilityId)) {
+            return false;
+          }
+          if (ctx.productIds.length > 0 && c.productId && !ctx.productIds.includes(c.productId)) {
+            return false;
+          }
+
+          // Per-field unit binding
+          if (ctx.units.length > 0 && !ctx.units.includes(c.unit)) {
+            return false;
+          }
+
+          return true;
+        });
+
+        if (!support) {
+          return {
+            valid: false,
+            reason: `Claim '${val}' failed metric, unit, entity, or baseline/preview context check.`,
+          };
+        }
+        matchedClaims.push(support);
       }
     }
   }
 
-  return { valid: true };
+  return { valid: true, validatedClaims: matchedClaims };
 }
 
 /**
@@ -331,7 +663,6 @@ export function buildEngineExplanation(params: {
     };
   }
 
-  // Run relevant read-only tools deterministically based on question/task
   const atRiskOut = executeWhitelistedTool("listAtRisk", { limit: 5 }, analysis);
   toolTrace.push({
     toolName: "listAtRisk",
@@ -343,7 +674,6 @@ export function buildEngineExplanation(params: {
   });
   atRiskOut.evidenceIds.forEach((id) => evidenceIds.add(id));
 
-  // Detect product mention
   const matchedProduct = analysis.products.find(
     (p) =>
       qLower.includes(p.id.toLowerCase()) ||
@@ -369,7 +699,6 @@ export function buildEngineExplanation(params: {
     cmpOut.evidenceIds.forEach((id) => evidenceIds.add(id));
   }
 
-  // Scenario parsing support
   let parsedScenarioPatch: GroundedAiResponse["parsedScenarioPatch"];
   if (task === "parseScenario" || qLower.includes("what if") || qLower.includes("what happens")) {
     const delayMatch = qLower.match(/(\d+)\s+day/);

@@ -41,6 +41,8 @@ interface ActionWorkbenchScreenProps {
       | "reject_purchase"
       | "cancel_purchase"
   ) => void;
+  onRecalculateTransfer: (proposal: TransferProposal) => void;
+  onRecalculatePurchase: (purchase: PurchaseProposal) => void;
 }
 
 export function ActionWorkbenchScreen({
@@ -54,6 +56,8 @@ export function ActionWorkbenchScreen({
   productMap,
   onTransferAction,
   onPurchaseAction,
+  onRecalculateTransfer,
+  onRecalculatePurchase,
 }: ActionWorkbenchScreenProps) {
   return (
     <div className="space-y-4">
@@ -202,6 +206,25 @@ export function ActionWorkbenchScreen({
                         Confirm Receipt
                       </button>
                     )}
+                    {t.status === "needs_recalculation" && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onRecalculateTransfer(t)}
+                          className="rounded bg-[var(--btn-primary-bg)] px-2.5 py-1 font-semibold text-[var(--btn-primary-fg)] hover:bg-[var(--btn-primary-hover)]"
+                        >
+                          Recalculate
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!canRolePerformAction(role, "cancel_transfer")}
+                          onClick={() => onTransferAction(t, "cancel_transfer")}
+                          className="rounded border border-[var(--border-default)] px-2.5 py-1 disabled:opacity-40"
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -308,6 +331,25 @@ export function ActionWorkbenchScreen({
                     >
                       Receive Order
                     </button>
+                  )}
+                  {p.status === "needs_recalculation" && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onRecalculatePurchase(p)}
+                        className="rounded bg-[var(--btn-primary-bg)] px-2.5 py-1 font-semibold text-[var(--btn-primary-fg)] hover:bg-[var(--btn-primary-hover)]"
+                      >
+                        Recalculate
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!canRolePerformAction(role, "cancel_purchase")}
+                        onClick={() => onPurchaseAction(p, "cancel_purchase")}
+                        className="rounded border border-[var(--border-default)] px-2.5 py-1 disabled:opacity-40"
+                      >
+                        Cancel
+                      </button>
+                    </>
                   )}
                 </div>
               </div>

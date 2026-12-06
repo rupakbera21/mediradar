@@ -1,6 +1,8 @@
+const mockGenerateContent = jest.fn();
+
 jest.mock("@google/genai", () => ({
   GoogleGenAI: jest.fn().mockImplementation(() => ({
-    models: { generateContent: jest.fn() },
+    models: { generateContent: mockGenerateContent },
   })),
   Type: { OBJECT: "OBJECT", STRING: "STRING", INTEGER: "INTEGER", NUMBER: "NUMBER" },
 }));
@@ -182,6 +184,51 @@ describe("MediRadar AI Tools, Grounding & Fallbacks", () => {
       }).valid
     ).toBe(false);
 
+    // 9. Counterexample A: metric mismatch (5 is availableToPromise, reservedUnits is 0)
+    expect(
+      validateGroundedResponse({
+        answer: "Facility A has 5 tablets of Medicine X reserved.",
+        citedFactIds: ["RISK-FAC-A-MED-X"],
+        analysis,
+        toolTrace: validTrace,
+      }).valid
+    ).toBe(false);
+
+    // 10. Counterexample B: cover days (3.8d -> 4) cannot be claimed as stock tablets
+    expect(
+      validateGroundedResponse({
+        answer: "Facility A has 4 tablets of Medicine X available.",
+        citedFactIds: ["RISK-FAC-A-MED-X"],
+        analysis,
+        toolTrace: validTrace,
+      }).valid
+    ).toBe(false);
+
+    // 11. Counterexample C: preview-only value cannot be claimed as current baseline inventory
+    const prevOut = executeWhitelistedTool("previewScenario", { demandMultiplier: 2 }, analysis);
+    const prevTrace: ToolCallTrace[] = [
+      ...validTrace,
+      {
+        toolName: "previewScenario",
+        args: { demandMultiplier: 2 },
+        ok: true,
+        summary: prevOut.summary,
+        evidenceIds: prevOut.evidenceIds,
+        resultData: prevOut.data,
+      },
+    ];
+    const previewUnmet = (prevOut.data as { previewSummary: { totalExpectedUnmetUnits: number } })
+      .previewSummary.totalExpectedUnmetUnits;
+    expect(previewUnmet).not.toBe(analysis.summary.totalExpectedUnmetUnits);
+    expect(
+      validateGroundedResponse({
+        answer: `Current baseline inventory has ${previewUnmet} expected unmet units.`,
+        citedFactIds: ["PREVIEW-SUMMARY"],
+        analysis,
+        toolTrace: prevTrace,
+      }).valid
+    ).toBe(false);
+
     // 9. Clinical advice & stale revision rejected
     expect(
       validateGroundedResponse({
@@ -258,5 +305,81 @@ describe("MediRadar AI Tools, Grounding & Fallbacks", () => {
     );
     expect(classifyProviderError(new Error("429 rate limit exceeded")).permanent).toBe(false);
     expect(classifyProviderError(new Error("Request timeout")).category).toBe("timeout");
+  });
+
+  test("mocked Gemini provider: valid grounded tool answer succeeds; ungrounded claim falls back to deterministic engine", async () => {
+    const analysis = runSupplyAnalysis(challengeSpec);
+    const prevKey = process.env.GEMINI_API_KEY;
+    const prevGroq = process.env.GROQ_API_KEY;
+    process.env.GEMINI_API_KEY = "mock-gemini-key";
+    process.env.GROQ_API_KEY = "";
+
+    // 1. Valid grounded response after getStock tool call
+    mockGenerateContent.mockReset();
+    mockGenerateContent
+      .mockResolvedValueOnce({
+        functionCalls: [
+          { name: "getStock", args: { facilityId: "FAC-A", productId: "MED-X" } },
+        ],
+        candidates: [
+          {
+            content: {
+              parts: [
+                { functionCall: { name: "getStock", args: { facilityId: "FAC-A", productId: "MED-X" } } },
+              ],
+            },
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        functionCalls: [],
+        text: "Facility A has 5 tablets of Medicine X available, with 0 tablets reserved.",
+      });
+
+    const okRes = await runAiDecisionAssistant({
+      task: "askInventory",
+      question: "How much Medicine X is at Facility A?",
+      analysis,
+      allowPaidProvider: true,
+    });
+    expect(okRes.providerUsed).toBe("gemini");
+    expect(okRes.groundingPassed).toBe(true);
+    expect(okRes.toolTrace.map((t) => t.toolName)).toContain("getStock");
+    expect(okRes.validatedClaims?.length).toBeGreaterThan(0);
+
+    // 2. Ungrounded claim (5 reserved when reservedUnits is 0) falls back to engine
+    mockGenerateContent.mockReset();
+    mockGenerateContent
+      .mockResolvedValueOnce({
+        functionCalls: [
+          { name: "getStock", args: { facilityId: "FAC-A", productId: "MED-X" } },
+        ],
+        candidates: [
+          {
+            content: {
+              parts: [
+                { functionCall: { name: "getStock", args: { facilityId: "FAC-A", productId: "MED-X" } } },
+              ],
+            },
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        functionCalls: [],
+        text: "Facility A has 5 tablets of Medicine X reserved.",
+      });
+
+    const fallbackRes = await runAiDecisionAssistant({
+      task: "askInventory",
+      question: "How much Medicine X is reserved at Facility A?",
+      analysis,
+      allowPaidProvider: true,
+    });
+    expect(fallbackRes.providerUsed).toBe("engine");
+    expect(fallbackRes.groundingPassed).toBe(true);
+    expect(fallbackRes.groundingNote).toMatch(/failed grounding/i);
+
+    process.env.GEMINI_API_KEY = prevKey;
+    process.env.GROQ_API_KEY = prevGroq;
   });
 });

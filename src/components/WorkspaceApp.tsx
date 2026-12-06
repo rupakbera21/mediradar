@@ -48,6 +48,8 @@ export function WorkspaceApp({ initialEvalReport }: WorkspaceAppProps) {
     switchScenarioPreset,
     resetWorkspace,
     applyScenarioPatch,
+    handleRecalculateTransfer,
+    handleRecalculatePurchase,
     handleTransferAction,
     handlePurchaseAction,
   } = useWorkspace();
@@ -408,6 +410,8 @@ export function WorkspaceApp({ initialEvalReport }: WorkspaceAppProps) {
                 productMap={productMap}
                 onTransferAction={handleTransferAction}
                 onPurchaseAction={handlePurchaseAction}
+                onRecalculateTransfer={handleRecalculateTransfer}
+                onRecalculatePurchase={handleRecalculatePurchase}
               />
             )}
 

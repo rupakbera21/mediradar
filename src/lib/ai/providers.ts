@@ -384,6 +384,7 @@ export async function runAiDecisionAssistant(params: {
           revision: analysis.revision,
           evidenceIds: res.evidenceIds,
           toolTrace: res.toolTrace,
+          validatedClaims: check.validatedClaims,
           groundingPassed: true,
           limitations: [
             "Simulated network; assistant is read-only and cannot authorize stock movements.",
@@ -418,6 +419,7 @@ export async function runAiDecisionAssistant(params: {
           revision: analysis.revision,
           evidenceIds: res.evidenceIds,
           toolTrace: res.toolTrace,
+          validatedClaims: check.validatedClaims,
           groundingPassed: true,
           limitations: [
             "Simulated network; Groq fallback response; assistant cannot authorize stock movements.",

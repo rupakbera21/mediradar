@@ -7,7 +7,7 @@ import type {
   ScenarioSpec,
   TransferProposal,
 } from "@/types/domain";
-import type { LedgerState } from "@/lib/inventory/ledger";
+import { cloneLedgerState, type LedgerState } from "@/lib/inventory/ledger";
 import {
   transitionPurchaseProposal,
   transitionTransferProposal,
@@ -36,22 +36,38 @@ export const DEFAULT_SCENARIO_SPEC: ScenarioSpec = {
 
 export function computeWorkspaceContextKey(params: {
   spec: ScenarioSpec;
-  revision: number;
-  asOfDate: string;
-  committedTransferCount: number;
-  committedPurchaseCount: number;
+  ledger: LedgerState;
+  committedTransfers: TransferProposal[];
+  committedPurchases: PurchaseProposal[];
+  generation?: number;
 }): string {
-  const { spec, revision, asOfDate, committedTransferCount, committedPurchaseCount } = params;
+  const { spec, ledger, committedTransfers, committedPurchases, generation = 0 } = params;
   return JSON.stringify({
-    scenarioId: spec.scenarioId,
-    asOfDate,
-    revision,
-    demandMultiplier: spec.demandMultiplier,
-    supplierDelayDays: spec.supplierDelayDays,
-    closedRouteIds: spec.closedRouteIds,
-    budgetLimitPaise: spec.budgetLimitPaise,
-    committedTransferCount,
-    committedPurchaseCount,
+    generation,
+    spec: {
+      scenarioId: spec.scenarioId,
+      asOfDate: spec.asOfDate,
+      demandMultiplier: spec.demandMultiplier,
+      supplierDelayDays: spec.supplierDelayDays,
+      targetFacilityIds: [...spec.targetFacilityIds].sort(),
+      targetProductIds: [...spec.targetProductIds].sort(),
+      closedRouteIds: [...spec.closedRouteIds].sort(),
+      coldChainExcursionBatchIds: [...spec.coldChainExcursionBatchIds].sort(),
+      horizonDays: spec.horizonDays,
+      simulationPaths: spec.simulationPaths,
+      budgetLimitPaise: spec.budgetLimitPaise,
+      seed: spec.seed,
+    },
+    ledger: {
+      asOfDate: ledger.asOfDate,
+      revision: ledger.revision,
+      batches: ledger.batches.map((b) => `${b.id}:${b.status}:${b.quantity}`),
+      reservations: ledger.reservations.map((r) => `${r.id}:${r.status}:${r.quantity}`),
+      inTransit: ledger.inTransit.map((t) => `${t.id}:${t.quantity}`),
+      supplierOrders: ledger.supplierOrders.map((o) => `${o.id}:${o.status}:${o.quantity}`),
+    },
+    committedTransfers: committedTransfers.map((t) => `${t.id}:${t.status}:${t.quantity}`),
+    committedPurchases: committedPurchases.map((p) => `${p.id}:${p.status}:${p.quantity}`),
   });
 }
 
@@ -69,6 +85,7 @@ export function useWorkspace() {
   const [committedTransfers, setCommittedTransfers] = useState<TransferProposal[]>([]);
   const [committedPurchases, setCommittedPurchases] = useState<PurchaseProposal[]>([]);
   const [role, setRole] = useState<DemoRole>("pharmacist");
+  const [generation, setGeneration] = useState(0);
   const [workflowNotice, setWorkflowNotice] = useState<{ type: "ok" | "err"; text: string } | null>(
     null
   );
@@ -106,7 +123,6 @@ export function useWorkspace() {
     return runSupplyAnalysis(spec, customLedger);
   }, [spec, customLedger]);
 
-  // Separate committed workflow records from freshly generated planner drafts
   const { activeTransfers, completedTransfers } = useMemo(() => {
     const committedById = new Map(committedTransfers.map((t) => [t.id, t]));
     const active: TransferProposal[] = [];
@@ -122,7 +138,6 @@ export function useWorkspace() {
 
     for (const draft of analysis.transferProposals) {
       if (committedById.has(draft.id)) continue;
-      // Avoid proposing a duplicate draft for an already active (approved/dispatched) batch transfer
       const hasActiveSameBatch = active.some(
         (a) =>
           (a.status === "approved" || a.status === "dispatched") &&
@@ -162,18 +177,12 @@ export function useWorkspace() {
     () =>
       computeWorkspaceContextKey({
         spec,
-        revision: analysis.revision,
-        asOfDate: analysis.ledger.asOfDate,
-        committedTransferCount: committedTransfers.length,
-        committedPurchaseCount: committedPurchases.length,
+        ledger: analysis.ledger,
+        committedTransfers,
+        committedPurchases,
+        generation,
       }),
-    [
-      spec,
-      analysis.revision,
-      analysis.ledger.asOfDate,
-      committedTransfers.length,
-      committedPurchases.length,
-    ]
+    [spec, analysis.ledger, committedTransfers, committedPurchases, generation]
   );
 
   function switchScenarioPreset(scenarioId: ScenarioSpec["scenarioId"]) {
@@ -186,6 +195,7 @@ export function useWorkspace() {
     setCustomLedger(undefined);
     setCommittedTransfers([]);
     setCommittedPurchases([]);
+    setGeneration((g) => g + 1);
     setWorkflowNotice(null);
   }
 
@@ -200,7 +210,36 @@ export function useWorkspace() {
       ...prev,
       ...patch,
     }));
-    // Mark any draft/approved pending proposals as needing recalculation when scenario assumptions change
+    setGeneration((g) => g + 1);
+
+    // Release active reservations for any approved transfers invalidated by scenario change
+    const approvedIds = new Set(
+      committedTransfers.filter((t) => t.status === "approved").map((t) => t.id)
+    );
+    if (approvedIds.size > 0) {
+      const nextLedger = cloneLedgerState(analysis.ledger);
+      const beforeRev = nextLedger.revision;
+      const releasedBatches: string[] = [];
+      for (const r of nextLedger.reservations) {
+        if (approvedIds.has(r.proposalId) && r.status === "active") {
+          r.status = "released";
+          releasedBatches.push(r.batchId);
+        }
+      }
+      nextLedger.revision += 1;
+      nextLedger.auditEvents.unshift({
+        id: `AUD-${nextLedger.asOfDate}-${nextLedger.auditEvents.length + 1}`,
+        timestampDate: nextLedger.asOfDate,
+        role,
+        action: "invalidate_on_scenario_change",
+        beforeRevision: beforeRev,
+        afterRevision: nextLedger.revision,
+        affectedBatchIds: releasedBatches,
+        reason: "Scenario change released pending approval reservations; proposals marked needs_recalculation.",
+      });
+      setCustomLedger(nextLedger);
+    }
+
     setCommittedTransfers((prev) =>
       prev.map((t) =>
         t.status === "approved" ? { ...t, status: "needs_recalculation" } : t
@@ -211,9 +250,28 @@ export function useWorkspace() {
         p.status === "approved" ? { ...p, status: "needs_recalculation" } : p
       )
     );
+
     if (message) {
       setWorkflowNotice({ type: "ok", text: message });
     }
+  }
+
+  function handleRecalculateTransfer(proposal: TransferProposal) {
+    setCommittedTransfers((prev) => prev.filter((t) => t.id !== proposal.id));
+    setGeneration((g) => g + 1);
+    setWorkflowNotice({
+      type: "ok",
+      text: `Recalculated ${proposal.id} against current scenario and ledger revision ${analysis.revision}.`,
+    });
+  }
+
+  function handleRecalculatePurchase(purchase: PurchaseProposal) {
+    setCommittedPurchases((prev) => prev.filter((p) => p.id !== purchase.id));
+    setGeneration((g) => g + 1);
+    setWorkflowNotice({
+      type: "ok",
+      text: `Recalculated ${purchase.id} against current scenario and ledger revision ${analysis.revision}.`,
+    });
   }
 
   function handleTransferAction(
@@ -235,13 +293,13 @@ export function useWorkspace() {
       routes: analysis.routes,
     });
 
-    // Retain any state mutation returned even when ok: false (e.g. releasing a reservation on ineligible batch)
     if (res.state !== analysis.ledger) {
       setCustomLedger(res.state);
     }
     if (res.proposal) {
       setCommittedTransfers((prev) => upsertById(prev, res.proposal!));
     }
+    setGeneration((g) => g + 1);
 
     if (!res.ok) {
       setWorkflowNotice({ type: "err", text: res.error ?? "Action rejected" });
@@ -277,6 +335,7 @@ export function useWorkspace() {
     if (res.purchase) {
       setCommittedPurchases((prev) => upsertById(prev, res.purchase!));
     }
+    setGeneration((g) => g + 1);
 
     if (!res.ok) {
       setWorkflowNotice({ type: "err", text: res.error ?? "Purchase action rejected" });
@@ -307,6 +366,8 @@ export function useWorkspace() {
     switchScenarioPreset,
     resetWorkspace,
     applyScenarioPatch,
+    handleRecalculateTransfer,
+    handleRecalculatePurchase,
     handleTransferAction,
     handlePurchaseAction,
   };

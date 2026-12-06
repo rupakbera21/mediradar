@@ -40,10 +40,12 @@ export function AiAssistantPanel({
 
   const abortRef = useRef<AbortController | null>(null);
   const activeContextRef = useRef(contextKey);
+  const requestIdRef = useRef(0);
   activeContextRef.current = contextKey;
 
   // Abort in-flight requests and clear stale answers when workspace context changes
   useEffect(() => {
+    requestIdRef.current += 1;
     if (abortRef.current) {
       abortRef.current.abort();
       abortRef.current = null;
@@ -64,6 +66,7 @@ export function AiAssistantPanel({
     const controller = new AbortController();
     abortRef.current = controller;
     const requestContextKey = contextKey;
+    const myRequestId = ++requestIdRef.current;
 
     setLoading(true);
     setError(null);
@@ -94,8 +97,8 @@ export function AiAssistantPanel({
         throw new Error(`Request failed (${res.status})`);
       }
       const data = (await res.json()) as GroundedAiResponse;
-      // Ignore obsolete responses if workspace context changed mid-flight
-      if (activeContextRef.current !== requestContextKey) {
+      // Ignore obsolete responses if workspace context changed or a newer request started
+      if (myRequestId !== requestIdRef.current || activeContextRef.current !== requestContextKey) {
         return;
       }
       setResponse(data);
@@ -104,12 +107,12 @@ export function AiAssistantPanel({
       if (err instanceof Error && err.name === "AbortError") {
         return;
       }
-      if (activeContextRef.current !== requestContextKey) {
+      if (myRequestId !== requestIdRef.current || activeContextRef.current !== requestContextKey) {
         return;
       }
       setError(err instanceof Error ? err.message : "Assistant request failed");
     } finally {
-      if (abortRef.current === controller) {
+      if (myRequestId === requestIdRef.current && abortRef.current === controller) {
         abortRef.current = null;
         setLoading(false);
       }
