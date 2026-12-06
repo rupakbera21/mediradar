@@ -1,7 +1,11 @@
+import fs from "fs";
+import os from "os";
+import path from "path";
 import { expect, test } from "@playwright/test";
 
 const SCRATCH_DIR =
-  "C:/Users/RUPAK/.gemini/antigravity/brain/197cb776-d64a-42f5-b9f0-8fa3844c783e/scratch";
+  process.env.MEDIRADAR_SCREENSHOT_DIR || path.join(os.tmpdir(), "mediradar-screenshots");
+fs.mkdirSync(SCRATCH_DIR, { recursive: true });
 
 test.describe("MediRadar Production E2E & Layout", () => {
   test("loads challenge example, verifies brand assets, workflow, themes, and responsive layout", async ({

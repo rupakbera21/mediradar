@@ -204,11 +204,86 @@ function runPairedPolicyEval(seedsCount = 20) {
   };
 }
 
+function runIntermittentBaselineComparison() {
+  const seeded = buildSeededScenario("district_network");
+  const splitDate = addDays(seeded.spec.asOfDate, -14);
+  const horizon = 14;
+
+  let crostonAbsErr = 0;
+  let ma14AbsErr = 0;
+  let seasonalAbsErr = 0;
+  let actualSum = 0;
+  let count = 0;
+
+  for (const fac of seeded.facilities) {
+    for (const prod of seeded.products) {
+      if (!fac.supportedStorage.includes(prod.storageRequirement)) continue;
+      const forecast = forecastFacilityProduct({
+        records: seeded.consumptionHistory,
+        facilityId: fac.id,
+        productId: prod.id,
+        asOfDate: splitDate,
+        horizonDays: horizon,
+      });
+      if (forecast.demandRegime !== "intermittent") continue;
+
+      const train = seeded.consumptionHistory
+        .filter(
+          (r) =>
+            r.facilityId === fac.id &&
+            r.productId === prod.id &&
+            r.date <= splitDate &&
+            !r.isMissing
+        )
+        .sort((a, b) => a.date.localeCompare(b.date));
+
+      const recent14 = train.slice(-14);
+      const ma14 =
+        recent14.length > 0
+          ? recent14.reduce((s, r) => s + r.dispensedUnits, 0) / recent14.length
+          : 0;
+      const last7 = train.slice(-7).map((r) => r.dispensedUnits);
+
+      const actualFuture = seeded.consumptionHistory.filter(
+        (r) =>
+          r.facilityId === fac.id &&
+          r.productId === prod.id &&
+          r.date > splitDate &&
+          r.date <= seeded.spec.asOfDate &&
+          !r.isMissing
+      );
+
+      for (let i = 0; i < forecast.points.length; i++) {
+        const pt = forecast.points[i]!;
+        const obs = actualFuture.find((a) => a.date === pt.date);
+        if (!obs) continue;
+        const sPred = last7.length > 0 ? (last7[i % last7.length] ?? 0) : 0;
+        crostonAbsErr += Math.abs(obs.dispensedUnits - pt.mean);
+        ma14AbsErr += Math.abs(obs.dispensedUnits - ma14);
+        seasonalAbsErr += Math.abs(obs.dispensedUnits - sPred);
+        actualSum += obs.dispensedUnits;
+        count += 1;
+      }
+    }
+  }
+
+  return {
+    observations: count,
+    crostonSbaMae: count > 0 ? Number((crostonAbsErr / count).toFixed(3)) : 0,
+    crostonSbaWape: actualSum > 0 ? Number((crostonAbsErr / actualSum).toFixed(3)) : null,
+    movingAverage14dMae: count > 0 ? Number((ma14AbsErr / count).toFixed(3)) : 0,
+    movingAverage14dWape: actualSum > 0 ? Number((ma14AbsErr / actualSum).toFixed(3)) : null,
+    seasonalNaiveMae: count > 0 ? Number((seasonalAbsErr / count).toFixed(3)) : 0,
+    seasonalNaiveWape: actualSum > 0 ? Number((seasonalAbsErr / actualSum).toFixed(3)) : null,
+  };
+}
+
 const report = {
   generatedAt: new Date().toISOString(),
   engineVersion: "1.0.0",
   seedsCount: 20,
   forecastBacktest: runForecastBacktest(),
+  intermittentBaselineComparison: runIntermittentBaselineComparison(),
   networkPolicyComparison: runPairedPolicyEval(20),
 };
 

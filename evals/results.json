@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-06T06:14:51.706Z",
+  "generatedAt": "2026-12-06T07:36:02.114Z",
   "engineVersion": "1.0.0",
   "seedsCount": 20,
   "forecastBacktest": [
@@ -36,6 +36,15 @@
       "intervalCoverageP10P90": 1
     }
   ],
+  "intermittentBaselineComparison": {
+    "observations": 308,
+    "crostonSbaMae": 2.177,
+    "crostonSbaWape": 1.244,
+    "movingAverage14dMae": 2.073,
+    "movingAverage14dWape": 1.185,
+    "seasonalNaiveMae": 2.399,
+    "seasonalNaiveWape": 1.371
+  },
   "networkPolicyComparison": {
     "independentUnmetUnitsMean": 1219.5,
     "coordinatedUnmetUnitsMean": 371.6,

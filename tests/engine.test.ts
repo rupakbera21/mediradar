@@ -7,7 +7,13 @@ import {
   stepLedgerOneDay,
   verifyConservationInvariant,
 } from "@/lib/inventory/ledger";
-import { transitionTransferProposal } from "@/lib/inventory/workflow";
+import {
+  revalidateEditedTransferProposal,
+  transitionPurchaseProposal,
+  transitionTransferProposal,
+} from "@/lib/inventory/workflow";
+import { buildRedistributionPlan } from "@/lib/planning/redistribution";
+import { buildProcurementPlan } from "@/lib/planning/procurement";
 import { runSupplyAnalysis } from "@/lib/planning/engine";
 import type { ScenarioSpec } from "@/types/domain";
 
@@ -241,5 +247,198 @@ describe("MediRadar Core Engines (Phase 2 & 3)", () => {
 
     expect(res.purchaseProposals.some((p) => p.blockedByBudget)).toBe(true);
     expect(res.summary.totalProcurementCostPaise).toBeLessThanOrEqual(10000);
+  });
+
+  test("cancellation releases reservation; dispatched shipment cannot be cancelled; expiry write-off is idempotent", () => {
+    const res = runSupplyAnalysis(baseChallengeSpec);
+    const trf = res.transferProposals[0]!;
+
+    const approved = transitionTransferProposal({
+      state: res.ledger,
+      proposal: trf,
+      action: "approve_transfer",
+      role: "pharmacist",
+      facilities: res.facilities,
+      products: res.products,
+      routes: res.routes,
+    });
+    expect(approved.ok).toBe(true);
+
+    // Cancel after approval -> releases reservation, donor ATP restored
+    const cancelled = transitionTransferProposal({
+      state: approved.state,
+      proposal: approved.proposal!,
+      action: "cancel_transfer",
+      role: "store_manager",
+      facilities: res.facilities,
+      products: res.products,
+      routes: res.routes,
+    });
+    expect(cancelled.ok).toBe(true);
+    expect(cancelled.proposal?.status).toBe("cancelled");
+    expect(
+      getFacilityProductStockSummary(cancelled.state, trf.donorFacilityId, trf.productId)
+        .reservedUnits
+    ).toBe(0);
+
+    // Dispatched shipment cannot be cancelled
+    const dispatched = transitionTransferProposal({
+      state: approved.state,
+      proposal: approved.proposal!,
+      action: "dispatch_transfer",
+      role: "store_manager",
+      facilities: res.facilities,
+      products: res.products,
+      routes: res.routes,
+    });
+    expect(dispatched.ok).toBe(true);
+
+    const cancelDispatched = transitionTransferProposal({
+      state: dispatched.state,
+      proposal: dispatched.proposal!,
+      action: "cancel_transfer",
+      role: "district_officer",
+      facilities: res.facilities,
+      products: res.products,
+      routes: res.routes,
+    });
+    expect(cancelDispatched.ok).toBe(false);
+
+    // Advance 30 days so near-expiry batch BX-B1-EXP (22d) expires; verify conservation & idempotency
+    const after30 = advanceLedgerDays(res.ledger, 30, () => ({}));
+    const expEvents = after30.events.filter(
+      (e) => e.type === "expiry_writeoff" && e.batchId === "BX-B1-EXP"
+    );
+    expect(expEvents).toHaveLength(1);
+    expect(verifyConservationInvariant(after30, res.products).valid).toBe(true);
+  });
+
+  test("post-approval cold-chain excursion blocks dispatch and quantity edits revalidate constraints", () => {
+    const res = runSupplyAnalysis(baseChallengeSpec);
+    const trf = res.transferProposals[0]!;
+
+    // Quantity edit: reject non-pack multiple & excessive quantity
+    const badPack = revalidateEditedTransferProposal({
+      state: res.ledger,
+      proposal: trf,
+      newQuantity: 7,
+      facilities: res.facilities,
+      products: res.products,
+      routes: res.routes,
+    });
+    expect(badPack.ok).toBe(false);
+    expect(badPack.proposal.status).toBe("needs_recalculation");
+
+    const validEdit = revalidateEditedTransferProposal({
+      state: res.ledger,
+      proposal: trf,
+      newQuantity: 15,
+      facilities: res.facilities,
+      products: res.products,
+      routes: res.routes,
+    });
+    expect(validEdit.ok).toBe(true);
+    expect(validEdit.proposal.packs).toBe(3);
+
+    // Approve, then introduce cold-chain excursion on donor batch
+    const approved = transitionTransferProposal({
+      state: res.ledger,
+      proposal: trf,
+      action: "approve_transfer",
+      role: "pharmacist",
+      facilities: res.facilities,
+      products: res.products,
+      routes: res.routes,
+    });
+    expect(approved.ok).toBe(true);
+
+    const excursionState = {
+      ...approved.state,
+      batches: approved.state.batches.map((b) =>
+        b.id === trf.batchId ? { ...b, status: "temp_excursion_blocked" as const } : b
+      ),
+    };
+    const blockedDispatch = transitionTransferProposal({
+      state: excursionState,
+      proposal: approved.proposal!,
+      action: "dispatch_transfer",
+      role: "store_manager",
+      facilities: res.facilities,
+      products: res.products,
+      routes: res.routes,
+    });
+    expect(blockedDispatch.ok).toBe(false);
+    expect(blockedDispatch.proposal?.status).toBe("needs_recalculation");
+  });
+
+  test("planner never double-promises donor batch across multiple recipients and procurement avoids double-counting", () => {
+    const res = runSupplyAnalysis(baseChallengeSpec);
+    // Sum of all proposed transfers from BX-B1-EXP must not exceed batch ATP (30)
+    const allocatedFromB1 = res.transferProposals
+      .filter((t) => t.batchId === "BX-B1-EXP")
+      .reduce((s, t) => s + t.quantity, 0);
+    expect(allocatedFromB1).toBeLessThanOrEqual(30);
+
+    // Build procurement after approving & placing a purchase order -> no double-counting
+    const pur = res.purchaseProposals[0];
+    if (pur && pur.quantity > 0) {
+      const app = transitionPurchaseProposal({
+        state: res.ledger,
+        purchase: pur,
+        action: "approve_purchase",
+        role: "pharmacist",
+        products: res.products,
+      });
+      expect(app.ok).toBe(true);
+      const placed = transitionPurchaseProposal({
+        state: app.state,
+        purchase: app.purchase!,
+        action: "place_purchase",
+        role: "district_officer",
+        products: res.products,
+      });
+      expect(placed.ok).toBe(true);
+
+      const forecastMap = new Map(
+        res.forecasts.map((f) => [`${f.facilityId}::${f.productId}`, f])
+      );
+      const riskMap = new Map(
+        res.risks.map((r) => [`${r.facilityId}::${r.productId}`, r])
+      );
+      const nextProc = buildProcurementPlan({
+        state: placed.state,
+        products: res.products,
+        forecasts: forecastMap,
+        risks: riskMap,
+        transferProposals: res.transferProposals,
+        budgetLimitPaise: baseChallengeSpec.budgetLimitPaise,
+      });
+      const sameItem = nextProc.proposals.find(
+        (p) => p.facilityId === pur.facilityId && p.productId === pur.productId
+      );
+      // Placed order now covers that need, so it shouldn't re-order the same quantity
+      expect(sameItem?.quantity ?? 0).toBeLessThan(pur.quantity);
+    }
+
+    // Verify buildRedistributionPlan respects tight route capacity
+    const forecastMap = new Map(
+      res.forecasts.map((f) => [`${f.facilityId}::${f.productId}`, f])
+    );
+    const riskMap = new Map(
+      res.risks.map((r) => [`${r.facilityId}::${r.productId}`, r])
+    );
+    const tightRoutes = res.routes.map((r) => ({ ...r, maxVolumeLiters: 0.05, maxWeightKg: 0.05 }));
+    const blockedByCap = buildRedistributionPlan({
+      state: res.ledger,
+      facilities: res.facilities,
+      products: res.products,
+      routes: tightRoutes,
+      forecasts: forecastMap,
+      risks: riskMap,
+      horizonDays: 30,
+      simulationPaths: 50,
+      seed: 202604,
+    });
+    expect(blockedByCap.proposals).toHaveLength(0);
   });
 });

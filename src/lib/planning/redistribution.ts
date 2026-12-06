@@ -264,11 +264,21 @@ export function buildRedistributionPlan(params: {
         (route.maxWeightKg - curWt) / Math.max(0.0001, singlePackMetrics.weightKg)
       );
 
+      // Recipient storage capacity check
+      const recipientCurrentUnits = state.batches
+        .filter((b) => b.facilityId === need.facilityId && b.status === "available")
+        .reduce((s, b) => s + b.quantity, 0);
+      const maxPacksByRecipientCap = Math.max(
+        0,
+        Math.floor((recipient.storageCapacityUnits - recipientCurrentUnits) / need.product.packSize)
+      );
+
       const maxPacks = Math.min(
         Math.floor(maxFromBatch / need.product.packSize),
         Math.floor(maxConsumableBeforeExpiry / need.product.packSize),
         maxPacksByVol,
-        maxPacksByWt
+        maxPacksByWt,
+        maxPacksByRecipientCap
       );
 
       if (maxPacks <= 0) {

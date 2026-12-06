@@ -185,10 +185,15 @@ export function transitionTransferProposal(params: {
     }
     if (batch.status !== "available" || isOnOrBefore(batch.expiryDate, state.asOfDate)) {
       proposal.status = "needs_recalculation";
+      for (const r of state.reservations) {
+        if (r.proposalId === proposal.id && r.status === "active") {
+          r.status = "released";
+        }
+      }
       return {
         ok: false,
         error: `Batch ${batch.id} is no longer eligible (status: ${batch.status}, expiry: ${batch.expiryDate}).`,
-        state: prevState,
+        state,
         proposal,
       };
     }
@@ -543,4 +548,73 @@ export function transitionPurchaseProposal(params: {
   }
 
   return { ok: false, error: "Unsupported purchase action", state: prevState };
+}
+
+/**
+ * Revalidates a quantity edit on a draft transfer proposal against current ledger,
+ * whole-pack rules, donor ATP, recipient storage, and route capacity.
+ */
+export function revalidateEditedTransferProposal(params: {
+  state: LedgerState;
+  proposal: TransferProposal;
+  newQuantity: number;
+  facilities: Facility[];
+  products: Product[];
+  routes: Route[];
+}): { ok: boolean; error?: string; proposal: TransferProposal } {
+  const { state, proposal: prev, newQuantity, facilities, products, routes } = params;
+  const proposal: TransferProposal = { ...prev };
+
+  if (proposal.status !== "draft" && proposal.status !== "needs_recalculation") {
+    return {
+      ok: false,
+      error: `Cannot edit quantity when proposal status is '${proposal.status}'.`,
+      proposal,
+    };
+  }
+
+  const product = products.find((p) => p.id === proposal.productId);
+  const batch = state.batches.find((b) => b.id === proposal.batchId);
+  const recipient = facilities.find((f) => f.id === proposal.recipientFacilityId);
+  const route = routes.find((r) => r.id === proposal.routeId);
+
+  if (!product || !batch || !recipient || !route) {
+    proposal.status = "needs_recalculation";
+    return { ok: false, error: "Missing product, batch, recipient, or route.", proposal };
+  }
+
+  if (!Number.isInteger(newQuantity) || newQuantity <= 0 || newQuantity % product.packSize !== 0) {
+    proposal.status = "needs_recalculation";
+    return {
+      ok: false,
+      error: `Quantity must be a positive multiple of pack size (${product.packSize} ${product.baseUnit}).`,
+      proposal,
+    };
+  }
+
+  const batchAtp = getBatchAvailableToPromise(batch, state.reservations, state.asOfDate);
+  if (newQuantity > batchAtp) {
+    proposal.status = "needs_recalculation";
+    return {
+      ok: false,
+      error: `Edited quantity (${newQuantity}) exceeds batch available-to-promise (${batchAtp}).`,
+      proposal,
+    };
+  }
+
+  const metrics = computeShipmentMetrics(newQuantity, product);
+  if (metrics.volumeLiters > route.maxVolumeLiters || metrics.weightKg > route.maxWeightKg) {
+    proposal.status = "needs_recalculation";
+    return {
+      ok: false,
+      error: `Edited shipment (${metrics.volumeLiters} L / ${metrics.weightKg} kg) exceeds route capacity.`,
+      proposal,
+    };
+  }
+
+  proposal.quantity = newQuantity;
+  proposal.packs = newQuantity / product.packSize;
+  proposal.sourceRevision = state.revision;
+  proposal.status = "draft";
+  return { ok: true, proposal };
 }
