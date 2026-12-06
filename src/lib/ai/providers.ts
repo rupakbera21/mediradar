@@ -14,11 +14,17 @@ import {
 } from "./grounding";
 import { executeWhitelistedTool, type ToolCallTrace } from "./tools";
 
-const DEFAULT_GEMINI_MODEL = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
-const DEFAULT_GROQ_MODEL = process.env.GROQ_MODEL?.trim() || "llama-3.3-70b-versatile";
-const MAX_TOOL_ROUNDS = 3;
-const MAX_TOTAL_TOOL_CALLS = 6;
-const PROVIDER_TIMEOUT_MS = 12_000;
+function getGeminiModel(): string {
+  return process.env.GEMINI_MODEL?.trim() || "gemini-3.1-flash-lite-preview";
+}
+
+function getGroqModel(): string {
+  return process.env.GROQ_MODEL?.trim() || "openai/gpt-oss-120b";
+}
+
+const MAX_TOOL_ROUNDS = 5;
+const MAX_TOTAL_TOOL_CALLS = 10;
+const PROVIDER_TIMEOUT_MS = 18_000;
 
 export type ProviderErrorClass =
   | "invalid_credentials"
@@ -176,13 +182,13 @@ async function runGeminiWithTools(params: {
     let response;
     try {
       response = await ai.models.generateContent({
-        model: DEFAULT_GEMINI_MODEL,
+        model: getGeminiModel(),
         contents: contents as never,
         config: {
           systemInstruction: buildSystemInstruction(params.analysis),
           tools: [{ functionDeclarations: GEMINI_TOOLS }],
           temperature: 0.1,
-          maxOutputTokens: 700,
+          maxOutputTokens: 2048,
           abortSignal: controller.signal,
         },
       });
@@ -209,8 +215,15 @@ async function runGeminiWithTools(params: {
       const callArgs = (call.args ?? {}) as Record<string, unknown>;
       const sig = `${callName}:${JSON.stringify(callArgs)}`;
       if (seenCalls.has(sig)) {
-        // Loop guard
-        break;
+        responseParts.push({
+          functionResponse: {
+            name: callName,
+            response: {
+              note: "Duplicate tool call skipped; synthesize final answer from prior tool outputs.",
+            },
+          },
+        });
+        continue;
       }
       seenCalls.add(sig);
 
@@ -239,6 +252,20 @@ async function runGeminiWithTools(params: {
   throw new Error("Exceeded max tool rounds without final answer");
 }
 
+function toJsonSchemaLowercase(schema: unknown): unknown {
+  if (!schema || typeof schema !== "object") return schema;
+  if (Array.isArray(schema)) return schema.map(toJsonSchemaLowercase);
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(schema as Record<string, unknown>)) {
+    if (k === "type" && typeof v === "string") {
+      out[k] = v.toLowerCase();
+    } else {
+      out[k] = toJsonSchemaLowercase(v);
+    }
+  }
+  return out;
+}
+
 async function runGroqWithTools(params: {
   question: string;
   analysis: EngineAnalysisResult;
@@ -255,7 +282,7 @@ async function runGroqWithTools(params: {
     function: {
       name: t.name,
       description: t.description,
-      parameters: t.parameters,
+      parameters: toJsonSchemaLowercase(t.parameters),
     },
   }));
 
@@ -277,12 +304,12 @@ async function runGroqWithTools(params: {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          model: DEFAULT_GROQ_MODEL,
+          model: getGroqModel(),
           messages,
           tools: groqTools,
           tool_choice: "auto",
           temperature: 0.1,
-          max_tokens: 700,
+          max_tokens: 1500,
         }),
         signal: controller.signal,
       });
@@ -352,6 +379,18 @@ async function runGroqWithTools(params: {
   throw new Error("Groq exceeded max tool rounds");
 }
 
+function extractScenarioPatchFromTrace(
+  trace: ToolCallTrace[]
+): GroundedAiResponse["parsedScenarioPatch"] | undefined {
+  for (let i = trace.length - 1; i >= 0; i--) {
+    const t = trace[i];
+    if (t && t.toolName === "previewScenario" && t.ok) {
+      return t.args as GroundedAiResponse["parsedScenarioPatch"];
+    }
+  }
+  return undefined;
+}
+
 export async function runAiDecisionAssistant(params: {
   task: AiTaskType;
   question: string;
@@ -396,7 +435,7 @@ export async function runAiDecisionAssistant(params: {
         return {
           answer: res.text,
           providerUsed: "gemini",
-          modelUsed: DEFAULT_GEMINI_MODEL,
+          modelUsed: getGeminiModel(),
           latencyMs: Date.now() - start,
           revision: analysis.revision,
           evidenceIds: res.evidenceIds,
@@ -405,6 +444,7 @@ export async function runAiDecisionAssistant(params: {
           limitations: [
             "Simulated network; assistant is read-only and cannot authorize stock movements.",
           ],
+          parsedScenarioPatch: extractScenarioPatchFromTrace(res.toolTrace),
         };
       }
     } catch (err) {
@@ -428,7 +468,7 @@ export async function runAiDecisionAssistant(params: {
         return {
           answer: res.text,
           providerUsed: "groq",
-          modelUsed: DEFAULT_GROQ_MODEL,
+          modelUsed: getGroqModel(),
           latencyMs: Date.now() - start,
           revision: analysis.revision,
           evidenceIds: res.evidenceIds,
@@ -437,6 +477,7 @@ export async function runAiDecisionAssistant(params: {
           limitations: [
             "Simulated network; Groq fallback response; assistant cannot authorize stock movements.",
           ],
+          parsedScenarioPatch: extractScenarioPatchFromTrace(res.toolTrace),
         };
       }
     } catch (err) {

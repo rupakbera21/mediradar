@@ -33,6 +33,7 @@ export function AiAssistantPanel({
     if (!trimmed) return;
     setLoading(true);
     setError(null);
+    setResponse(null);
 
     const task =
       trimmed.toLowerCase().includes("what if") ||
