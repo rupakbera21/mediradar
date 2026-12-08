@@ -192,8 +192,11 @@ describe("Admission, API Cache, Providers, Tools & Edge Engine Coverage", () => 
       text: async () => JSON.stringify({ pad: "x".repeat(600) }),
     } as unknown as Request;
     const r5 = await readBoundedJsonBody(fakeNullLargeReq, 512);
-    expect(r5.ok).toBe(false);
-    expect(r5.status).toBe(413);
+    expect(r5).toEqual({
+      ok: false,
+      status: 413,
+      error: "Request body exceeds 512 bytes limit.",
+    });
   });
 
   test("API routes: health unconfigured, analysis cache eviction, and ai bad/oversized payloads", async () => {
@@ -451,10 +454,12 @@ describe("Admission, API Cache, Providers, Tools & Edge Engine Coverage", () => 
 
     // forecaster.ts: 7..13 valid days (prior21.length < 7) and horizonDays === 0
     const shortRecords = Array.from({ length: 10 }, (_, idx) => ({
+      id: `CON-SHORT-${idx}`,
       date: `2026-11-${String(20 + idx).padStart(2, "0")}`,
       facilityId: "FAC-A",
       productId: "MED-X",
       dispensedUnits: idx % 2 === 0 ? 5 : 4,
+      observedAvailableUnits: 10,
       isMissing: false,
       isStockoutCensored: false,
     }));
@@ -809,7 +814,7 @@ describe("Admission, API Cache, Providers, Tools & Edge Engine Coverage", () => 
     const medRisk = {
       ...analysis.risks[0]!,
       availableToPromiseUnits: 0,
-      riskTier: "medium" as const,
+      riskTier: "moderate" as const,
       probUnmetWithinLeadTime: 0.25,
     };
     const rMap = new Map<string, (typeof analysis.risks)[number]>();
@@ -1007,7 +1012,7 @@ describe("Admission, API Cache, Providers, Tools & Edge Engine Coverage", () => 
           `FAC-A has ${Math.round(facARisk.probUnmetWithinLeadTime * 100)}% probability of stockout for MED-X.`,
           `FAC-A has ${roundedCover} days cover for MED-X.`,
           `Top transfer moves ${trf.quantity} ${trfProd.baseUnit} to ${trf.recipientFacilityId} for ${trf.productId}.`,
-          `Preview scenario shows ${(prevOut.data.previewSummary as { criticalCount: number }).criticalCount} critical.`,
+          `Preview scenario shows ${(prevOut.data as { previewSummary: { criticalCount: number } }).previewSummary.criticalCount} critical.`,
         ].join(" "),
         citedFactIds: [...fcOut.evidenceIds, ...cmpOut.evidenceIds, ...listOut.evidenceIds, ...propOut.evidenceIds, ...prevOut.evidenceIds],
         analysis,
@@ -1078,7 +1083,7 @@ describe("Admission, API Cache, Providers, Tools & Edge Engine Coverage", () => 
     // Non-scenario sentence trying to cite preview-only number -> rejected
     expect(
       validateGroundedResponse({
-        answer: `Current stock has ${(prevOut.data.previewSummary as { criticalCount: number }).criticalCount} critical.`,
+        answer: `Current stock has ${(prevOut.data as { previewSummary: { criticalCount: number } }).previewSummary.criticalCount} critical.`,
         citedFactIds: prevOut.evidenceIds,
         analysis,
         toolTrace: [
