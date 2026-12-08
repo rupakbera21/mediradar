@@ -7,7 +7,12 @@ import {
   readBoundedJsonBody,
   withLocalInflightSlot,
 } from "@/lib/server/admission";
-import { ScenarioSpecSchema } from "@/types/domain";
+import {
+  LedgerStateSchema,
+  PurchaseProposalSchema,
+  ScenarioSpecSchema,
+  TransferProposalSchema,
+} from "@/types/domain";
 
 export const runtime = "nodejs";
 
@@ -16,11 +21,18 @@ const AiRequestSchema = z
     task: z.enum(["explainRisk", "askInventory", "parseScenario", "draftProposal"]),
     question: z.string().min(2).max(500),
     spec: ScenarioSpecSchema,
+    ledger: LedgerStateSchema.optional(),
+    committedTransfers: z.array(TransferProposalSchema).max(100).optional(),
+    committedPurchases: z.array(PurchaseProposalSchema).max(100).optional(),
   })
   .strict();
 
+/**
+ * Executes a bounded, quota-admitted AI decision-support request against
+ * the current workspace scenario and ledger snapshot using read-only tools.
+ */
 export async function POST(request: Request) {
-  const bodyRes = await readBoundedJsonBody(request, 32 * 1024);
+  const bodyRes = await readBoundedJsonBody(request, 256 * 1024);
   if (!bodyRes.ok) {
     return NextResponse.json({ error: bodyRes.error }, { status: bodyRes.status });
   }
@@ -33,12 +45,37 @@ export async function POST(request: Request) {
     );
   }
 
-  const { task, question, spec } = parsed.data;
+  const { task, question, spec, ledger, committedTransfers, committedPurchases } = parsed.data;
   const clientIp =
     request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local-demo";
 
   const admission = await admitPaidProviderCall(clientIp);
-  const analysis = runSupplyAnalysis(spec);
+  const baseAnalysis = runSupplyAnalysis(spec, ledger);
+
+  // Merge active committed workflow records into analysis context so getProposal sees them
+  const mergedTransfers = committedTransfers
+    ? [
+        ...committedTransfers,
+        ...baseAnalysis.transferProposals.filter(
+          (t) => !committedTransfers.some((ct) => ct.id === t.id)
+        ),
+      ]
+    : baseAnalysis.transferProposals;
+
+  const mergedPurchases = committedPurchases
+    ? [
+        ...committedPurchases,
+        ...baseAnalysis.purchaseProposals.filter(
+          (p) => !committedPurchases.some((cp) => cp.id === p.id)
+        ),
+      ]
+    : baseAnalysis.purchaseProposals;
+
+  const analysis = {
+    ...baseAnalysis,
+    transferProposals: mergedTransfers,
+    purchaseProposals: mergedPurchases,
+  };
 
   const aiResponse = await withLocalInflightSlot(() =>
     runAiDecisionAssistant({

@@ -1,4 +1,11 @@
-import { GoogleGenAI, Type, type FunctionDeclaration } from "@google/genai";
+import {
+  GoogleGenAI,
+  Type,
+  type Content,
+  type FunctionDeclaration,
+  type Part,
+  type Schema,
+} from "@google/genai";
 import type { EngineAnalysisResult } from "@/lib/planning/engine";
 import {
   isCircuitOpen,
@@ -12,7 +19,12 @@ import {
   type AiTaskType,
   type GroundedAiResponse,
 } from "./grounding";
-import { executeWhitelistedTool, type ToolCallTrace } from "./tools";
+import {
+  executeWhitelistedTool,
+  SHARED_TOOL_DEFINITIONS,
+  type SharedToolDefinition,
+  type ToolCallTrace,
+} from "./tools";
 
 function getGeminiModel(): string {
   return process.env.GEMINI_MODEL?.trim() || "gemini-3.1-flash-lite-preview";
@@ -43,7 +55,11 @@ export function classifyProviderError(err: unknown): {
   const msg = err instanceof Error ? err.message : String(err);
   const lower = msg.toLowerCase();
   if (lower.includes("401") || lower.includes("api key") || lower.includes("unauthorized")) {
-    return { category: "invalid_credentials", permanent: true, message: "Invalid provider credentials" };
+    return {
+      category: "invalid_credentials",
+      permanent: true,
+      message: "Invalid provider credentials",
+    };
   }
   if (lower.includes("404") || (lower.includes("model") && lower.includes("not found"))) {
     return { category: "unsupported_model", permanent: true, message: "Unsupported model ID" };
@@ -60,88 +76,37 @@ export function classifyProviderError(err: unknown): {
   return { category: "transient", permanent: false, message: "Transient provider error" };
 }
 
-const GEMINI_TOOLS: FunctionDeclaration[] = [
-  {
-    name: "getStock",
-    description: "Get current usable, reserved, available-to-promise, and cover days for a facility and product.",
-    parameters: {
-      type: Type.OBJECT,
-      properties: {
-        facilityId: { type: Type.STRING },
-        productId: { type: Type.STRING },
-      },
-      required: ["facilityId", "productId"],
-    },
+function toGeminiSchema(def: SharedToolDefinition["parameters"]): Schema {
+  const properties: Record<string, Schema> = {};
+  for (const [key, prop] of Object.entries(def.properties)) {
+    const typeMap: Record<SharedToolDefinition["parameters"]["properties"][string]["type"], Type> = {
+      string: Type.STRING,
+      integer: Type.INTEGER,
+      number: Type.NUMBER,
+    };
+    properties[key] = { type: typeMap[prop.type] };
+  }
+  return {
+    type: Type.OBJECT,
+    properties,
+    required: def.required,
+  };
+}
+
+const GEMINI_TOOLS: FunctionDeclaration[] = SHARED_TOOL_DEFINITIONS.map((t) => ({
+  name: t.name,
+  description: t.description,
+  parameters: toGeminiSchema(t.parameters),
+}));
+
+const GROQ_TOOLS = SHARED_TOOL_DEFINITIONS.map((t) => ({
+  type: "function" as const,
+  function: {
+    name: t.name,
+    description: t.description,
+    parameters: t.parameters,
   },
-  {
-    name: "getForecast",
-    description: "Get demand forecast method, regime, mean daily demand, and data quality flags.",
-    parameters: {
-      type: Type.OBJECT,
-      properties: {
-        facilityId: { type: Type.STRING },
-        productId: { type: Type.STRING },
-      },
-      required: ["facilityId", "productId"],
-    },
-  },
-  {
-    name: "listAtRisk",
-    description: "List top at-risk facility-product pairs ordered by severity.",
-    parameters: {
-      type: Type.OBJECT,
-      properties: {
-        limit: { type: Type.INTEGER },
-        tier: { type: Type.STRING },
-      },
-    },
-  },
-  {
-    name: "getBatches",
-    description: "Inspect physical batches, expiry dates, and status at a facility for a product.",
-    parameters: {
-      type: Type.OBJECT,
-      properties: {
-        facilityId: { type: Type.STRING },
-        productId: { type: Type.STRING },
-      },
-      required: ["facilityId", "productId"],
-    },
-  },
-  {
-    name: "compareFacilities",
-    description: "Compare stock, cover, expiring units, and blocked transfers across facilities for a product.",
-    parameters: {
-      type: Type.OBJECT,
-      properties: {
-        productId: { type: Type.STRING },
-      },
-      required: ["productId"],
-    },
-  },
-  {
-    name: "getProposal",
-    description: "Inspect details and constraints of a transfer or purchase proposal by ID.",
-    parameters: {
-      type: Type.OBJECT,
-      properties: {
-        proposalId: { type: Type.STRING },
-      },
-      required: ["proposalId"],
-    },
-  },
-  {
-    name: "previewScenario",
-    description: "Preview a bounded counterfactual scenario (demandMultiplier, supplierDelayDays).",
-    parameters: {
-      type: Type.OBJECT,
-      properties: {
-        demandMultiplier: { type: Type.NUMBER },
-        supplierDelayDays: { type: Type.INTEGER },
-      },
-    },
-  },
-];
+}));
 
 function buildSystemInstruction(analysis: EngineAnalysisResult): string {
   const facList = analysis.facilities.map((f) => `${f.id} (${f.name})`).join(", ");
@@ -153,27 +118,23 @@ function buildSystemInstruction(analysis: EngineAnalysisResult): string {
     `Valid products: ${prodList}.`,
     "Rules:",
     "1. Always call the read-only tools to inspect stock, forecasts, batches, or proposals before answering.",
-    "2. Never invent quantities, dates, or facility/product IDs. Only report numbers returned by tools.",
+    "2. Never invent quantities, dates, or facility/product IDs. Only report numbers and units returned by tools.",
     "3. Never give patient treatment, prescribing, or drug substitution advice. Never claim to approve, dispatch, or place orders.",
     "4. Keep answers concise, operational, and cite exact units and limitations.",
   ].join("\n");
 }
 
 async function runGeminiWithTools(params: {
+  apiKey: string;
   question: string;
   analysis: EngineAnalysisResult;
 }): Promise<{ text: string; toolTrace: ToolCallTrace[]; evidenceIds: string[] }> {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) throw new Error("401 Missing GEMINI_API_KEY");
-
-  const ai = new GoogleGenAI({ apiKey });
+  const ai = new GoogleGenAI({ apiKey: params.apiKey });
   const toolTrace: ToolCallTrace[] = [];
   const evidenceIds = new Set<string>();
   const seenCalls = new Set<string>();
 
-  const contents: Array<{ role: string; parts: unknown[] }> = [
-    { role: "user", parts: [{ text: params.question }] },
-  ];
+  const contents: Content[] = [{ role: "user", parts: [{ text: params.question }] }];
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
     const controller = new AbortController();
@@ -183,7 +144,7 @@ async function runGeminiWithTools(params: {
     try {
       response = await ai.models.generateContent({
         model: getGeminiModel(),
-        contents: contents as never,
+        contents,
         config: {
           systemInstruction: buildSystemInstruction(params.analysis),
           tools: [{ functionDeclarations: GEMINI_TOOLS }],
@@ -208,7 +169,7 @@ async function runGeminiWithTools(params: {
     const modelParts = response.candidates?.[0]?.content?.parts ?? [];
     contents.push({ role: "model", parts: modelParts });
 
-    const responseParts: unknown[] = [];
+    const responseParts: Part[] = [];
     for (const call of calls) {
       if (toolTrace.length >= MAX_TOTAL_TOOL_CALLS) break;
       const callName = call.name ?? "";
@@ -234,13 +195,14 @@ async function runGeminiWithTools(params: {
         ok: out.ok,
         summary: out.summary,
         evidenceIds: out.evidenceIds,
+        resultData: out.data,
       });
       out.evidenceIds.forEach((id) => evidenceIds.add(id));
 
       responseParts.push({
         functionResponse: {
           name: callName,
-          response: out.data,
+          response: out.data as Record<string, unknown>,
         },
       });
     }
@@ -252,39 +214,16 @@ async function runGeminiWithTools(params: {
   throw new Error("Exceeded max tool rounds without final answer");
 }
 
-function toJsonSchemaLowercase(schema: unknown): unknown {
-  if (!schema || typeof schema !== "object") return schema;
-  if (Array.isArray(schema)) return schema.map(toJsonSchemaLowercase);
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(schema as Record<string, unknown>)) {
-    if (k === "type" && typeof v === "string") {
-      out[k] = v.toLowerCase();
-    } else {
-      out[k] = toJsonSchemaLowercase(v);
-    }
-  }
-  return out;
-}
-
 async function runGroqWithTools(params: {
+  apiKey: string;
   question: string;
   analysis: EngineAnalysisResult;
 }): Promise<{ text: string; toolTrace: ToolCallTrace[]; evidenceIds: string[] }> {
-  const apiKey = process.env.GROQ_API_KEY?.trim();
-  if (!apiKey) throw new Error("401 Missing GROQ_API_KEY");
+  const apiKey = params.apiKey;
 
   const toolTrace: ToolCallTrace[] = [];
   const evidenceIds = new Set<string>();
   const seenCalls = new Set<string>();
-
-  const groqTools = GEMINI_TOOLS.map((t) => ({
-    type: "function",
-    function: {
-      name: t.name,
-      description: t.description,
-      parameters: toJsonSchemaLowercase(t.parameters),
-    },
-  }));
 
   const messages: Array<Record<string, unknown>> = [
     { role: "system", content: buildSystemInstruction(params.analysis) },
@@ -306,7 +245,7 @@ async function runGroqWithTools(params: {
         body: JSON.stringify({
           model: getGroqModel(),
           messages,
-          tools: groqTools,
+          tools: GROQ_TOOLS,
           tool_choice: "auto",
           temperature: 0.1,
           max_tokens: 1500,
@@ -365,6 +304,7 @@ async function runGroqWithTools(params: {
         ok: out.ok,
         summary: out.summary,
         evidenceIds: out.evidenceIds,
+        resultData: out.data,
       });
       out.evidenceIds.forEach((id) => evidenceIds.add(id));
 
@@ -391,6 +331,10 @@ function extractScenarioPatchFromTrace(
   return undefined;
 }
 
+/**
+ * Orchestrates Gemini primary -> Groq fallback -> deterministic engine fallback
+ * with native tool calling, circuit breaking, and strict claim grounding validation.
+ */
 export async function runAiDecisionAssistant(params: {
   task: AiTaskType;
   question: string;
@@ -420,10 +364,13 @@ export async function runAiDecisionAssistant(params: {
     });
   }
 
+  let lastGroundingReason: string | undefined;
+
   // 1. Try Gemini Primary
-  if (process.env.GEMINI_API_KEY?.trim() && !isCircuitOpen("gemini")) {
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  if (geminiKey && !isCircuitOpen("gemini")) {
     try {
-      const res = await runGeminiWithTools({ question, analysis });
+      const res = await runGeminiWithTools({ apiKey: geminiKey, question, analysis });
       const check = validateGroundedResponse({
         answer: res.text,
         citedFactIds: res.evidenceIds,
@@ -440,6 +387,7 @@ export async function runAiDecisionAssistant(params: {
           revision: analysis.revision,
           evidenceIds: res.evidenceIds,
           toolTrace: res.toolTrace,
+          validatedClaims: check.validatedClaims,
           groundingPassed: true,
           limitations: [
             "Simulated network; assistant is read-only and cannot authorize stock movements.",
@@ -447,6 +395,7 @@ export async function runAiDecisionAssistant(params: {
           parsedScenarioPatch: extractScenarioPatchFromTrace(res.toolTrace),
         };
       }
+      lastGroundingReason = check.reason;
     } catch (err) {
       const info = classifyProviderError(err);
       recordProviderFailure("gemini", info.permanent, info.message);
@@ -454,9 +403,10 @@ export async function runAiDecisionAssistant(params: {
   }
 
   // 2. Try Groq Fallback
-  if (process.env.GROQ_API_KEY?.trim() && !isCircuitOpen("groq")) {
+  const groqKey = process.env.GROQ_API_KEY?.trim();
+  if (groqKey && !isCircuitOpen("groq")) {
     try {
-      const res = await runGroqWithTools({ question, analysis });
+      const res = await runGroqWithTools({ apiKey: groqKey, question, analysis });
       const check = validateGroundedResponse({
         answer: res.text,
         citedFactIds: res.evidenceIds,
@@ -473,6 +423,7 @@ export async function runAiDecisionAssistant(params: {
           revision: analysis.revision,
           evidenceIds: res.evidenceIds,
           toolTrace: res.toolTrace,
+          validatedClaims: check.validatedClaims,
           groundingPassed: true,
           limitations: [
             "Simulated network; Groq fallback response; assistant cannot authorize stock movements.",
@@ -480,6 +431,7 @@ export async function runAiDecisionAssistant(params: {
           parsedScenarioPatch: extractScenarioPatchFromTrace(res.toolTrace),
         };
       }
+      lastGroundingReason = check.reason;
     } catch (err) {
       const info = classifyProviderError(err);
       recordProviderFailure("groq", info.permanent, info.message);
@@ -492,6 +444,8 @@ export async function runAiDecisionAssistant(params: {
     question,
     analysis,
     latencyMs: Date.now() - start,
-    note: "Providers unavailable, unconfigured, or failed grounding; served deterministic engine explanation.",
+    note: lastGroundingReason
+      ? `Provider output failed grounding (${lastGroundingReason}); served deterministic engine explanation.`
+      : "Providers unavailable, unconfigured, or failed grounding; served deterministic engine explanation.",
   });
 }

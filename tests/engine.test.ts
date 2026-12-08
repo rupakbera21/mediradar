@@ -441,4 +441,56 @@ describe("MediRadar Core Engines (Phase 2 & 3)", () => {
     });
     expect(blockedByCap.proposals).toHaveLength(0);
   });
+
+  test("C1: supplier-delay preview after workflow approval shifts PO-EXT-101 to 2026-12-23 without mutating ledger or compounding", () => {
+    const base = runSupplyAnalysis(baseChallengeSpec);
+    const poBase = base.ledger.supplierOrders.find((o) => o.id === "PO-EXT-101");
+    expect(poBase?.expectedArrivalDate).toBe("2026-12-16");
+
+    // Approve transfer to produce updated workspace ledger
+    const trf = base.transferProposals[0]!;
+    const approved = transitionTransferProposal({
+      state: base.ledger,
+      proposal: trf,
+      action: "approve_transfer",
+      role: "pharmacist",
+      facilities: base.facilities,
+      products: base.products,
+      routes: base.routes,
+    });
+    expect(approved.ok).toBe(true);
+
+    // 7-day delay preview on updated ledger
+    const preview7 = runSupplyAnalysis(
+      { ...baseChallengeSpec, supplierDelayDays: 7 },
+      approved.state
+    );
+    expect(
+      preview7.ledger.supplierOrders.find((o) => o.id === "PO-EXT-101")?.expectedArrivalDate
+    ).toBe("2026-12-23");
+    expect(preview7.ledger.reservations.some((r) => r.status === "active")).toBe(true);
+
+    // Repeated 7-day delay preview must NOT compound to 2026-12-30
+    const repeated7 = runSupplyAnalysis(
+      { ...baseChallengeSpec, supplierDelayDays: 7 },
+      preview7.ledger
+    );
+    expect(
+      repeated7.ledger.supplierOrders.find((o) => o.id === "PO-EXT-101")?.expectedArrivalDate
+    ).toBe("2026-12-23");
+
+    // Zero-delay preview returns to 2026-12-16
+    const zeroDelay = runSupplyAnalysis(
+      { ...baseChallengeSpec, supplierDelayDays: 0 },
+      preview7.ledger
+    );
+    expect(
+      zeroDelay.ledger.supplierOrders.find((o) => o.id === "PO-EXT-101")?.expectedArrivalDate
+    ).toBe("2026-12-16");
+
+    // Actual approved ledger remains untouched at 2026-12-16
+    expect(
+      approved.state.supplierOrders.find((o) => o.id === "PO-EXT-101")?.expectedArrivalDate
+    ).toBe("2026-12-16");
+  });
 });

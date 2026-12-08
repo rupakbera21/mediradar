@@ -24,6 +24,18 @@ const themeInitScript = `
     } else {
       document.documentElement.classList.remove('dark');
     }
+    if (localStorage.getItem('mediradar:high_contrast') === 'true') {
+      document.documentElement.classList.add('high-contrast');
+    }
+    if (localStorage.getItem('mediradar:text_size') === 'large') {
+      document.documentElement.classList.add('text-large');
+    }
+    if (localStorage.getItem('mediradar:readable_font') === 'true') {
+      document.documentElement.classList.add('readable-font');
+    }
+    if (localStorage.getItem('mediradar:reduced_motion') === 'true') {
+      document.documentElement.classList.add('reduced-motion');
+    }
   } catch (e) {}
 })();
 `;

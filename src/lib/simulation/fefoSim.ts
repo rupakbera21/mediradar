@@ -52,6 +52,10 @@ function sampleDailyDemandCount(
   return Math.max(0, Math.round(mean + Math.sqrt(mean) * z));
 }
 
+/**
+ * Runs seeded Monte Carlo FEFO forward paths over `horizonDays` to estimate
+ * stockout probabilities, right-censored first-unmet dates, and expected expiry losses.
+ */
 export function simulateFacilityProductRisk(params: {
   state: LedgerState;
   facilityId: string;

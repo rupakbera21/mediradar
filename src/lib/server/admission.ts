@@ -158,10 +158,44 @@ export async function readBoundedJsonBody(
   if (contentLength && Number(contentLength) > maxBytes) {
     return { ok: false, status: 413, error: `Request body exceeds ${maxBytes} bytes limit.` };
   }
-  const text = await request.text();
-  if (Buffer.byteLength(text, "utf8") > maxBytes) {
-    return { ok: false, status: 413, error: `Request body exceeds ${maxBytes} bytes limit.` };
+
+  let text = "";
+  if (request.body) {
+    const reader = request.body.getReader();
+    const decoder = new TextDecoder();
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          totalBytes += value.byteLength;
+          if (totalBytes > maxBytes) {
+            await reader.cancel().catch(() => {});
+            return {
+              ok: false,
+              status: 413,
+              error: `Request body exceeds ${maxBytes} bytes limit.`,
+            };
+          }
+          text += decoder.decode(value, { stream: true });
+        }
+      }
+      text += decoder.decode();
+    } catch {
+      return { ok: false, status: 400, error: "Failed to read request body." };
+    }
+  } else {
+    text = await request.text();
+    if (Buffer.byteLength(text, "utf8") > maxBytes) {
+      return { ok: false, status: 413, error: `Request body exceeds ${maxBytes} bytes limit.` };
+    }
   }
+
+  if (!text.trim()) {
+    return { ok: false, status: 400, error: "Empty request body." };
+  }
+
   try {
     return { ok: true, data: JSON.parse(text) };
   } catch {

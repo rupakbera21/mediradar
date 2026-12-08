@@ -31,14 +31,16 @@ function crostonSbaMean(values: number[], alpha = 0.2): { mean: number; pNonZero
     }
   }
 
-  if (!initialized || p <= 0) {
-    return { mean: 0, pNonZero: 0, avgSize: 0 };
-  }
   const sbaFactor = 1 - alpha / 2;
   const mean = sbaFactor * (z / p);
   return { mean, pNonZero: Math.min(1, 1 / p), avgSize: z };
 }
 
+/**
+ * Fits a demand forecast strictly on observations on or before `asOfDate`.
+ * Automatically selects `low_info_fallback`, `moving_average`, `croston_sba`,
+ * or `seasonal_naive` based on history length, intermittency, and surge signals.
+ */
 export function forecastFacilityProduct(params: {
   records: ConsumptionRecord[];
   facilityId: string;
@@ -149,7 +151,7 @@ export function forecastFacilityProduct(params: {
       buckets[dow]?.push(r.dispensedUnits);
     }
     for (let d = 0; d < 7; d++) {
-      const b = buckets[d] ?? [];
+      const b = buckets[d]!;
       if (b.length > 0) {
         const m = b.reduce((a, x) => a + x, 0) / b.length;
         dowMeans[d] = m / baseMean;
@@ -163,7 +165,7 @@ export function forecastFacilityProduct(params: {
   for (let day = 1; day <= horizonDays; day++) {
     const date = addDays(asOfDate, day);
     const dow = dayOfWeek(date);
-    const seasonalFactor = method === "seasonal_naive" ? (dowMeans[dow] ?? 1) : 1;
+    const seasonalFactor = method === "seasonal_naive" ? dowMeans[dow]! : 1;
     const mean = Math.max(0, baseMean * seasonalFactor * demandMultiplier);
     const spread = inflatedStd * demandMultiplier;
     const p10 = Math.max(0, Number((mean - 1.28 * spread).toFixed(2)));

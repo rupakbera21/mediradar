@@ -28,6 +28,11 @@ export interface RedistributionPlanResult {
 const DONOR_PROTECTION_DAYS = 14;
 const MIN_SHELF_LIFE_MARGIN_DAYS = 7;
 
+/**
+ * Deterministic constraint-aware redistribution heuristic.
+ * Enforces exact SKU match, 14-day donor protection, cold-chain/storage compatibility,
+ * shelf-life margin at arrival, whole packs, route volume/weight, and recipient capacity.
+ */
 export function buildRedistributionPlan(params: {
   state: LedgerState;
   facilities: Facility[];
@@ -175,6 +180,7 @@ export function buildRedistributionPlan(params: {
     interface CandidateAlloc {
       donorId: string;
       batchId: string;
+      batchExpiryDate: string;
       route: Route;
       arrivalDate: string;
       expiryMarginDays: number;
@@ -199,7 +205,7 @@ export function buildRedistributionPlan(params: {
         continue;
       }
 
-      const batchAtp = remainingBatchAtp.get(batch.id) ?? 0;
+      const batchAtp = remainingBatchAtp.get(batch.id)!;
       if (batchAtp < need.product.packSize) {
         continue;
       }
@@ -242,7 +248,7 @@ export function buildRedistributionPlan(params: {
 
       const donorTotalAtp = state.batches
         .filter((b) => b.facilityId === donorId && b.productId === need.productId)
-        .reduce((s, b) => s + (remainingBatchAtp.get(b.id) ?? 0), 0);
+        .reduce((s, b) => s + remainingBatchAtp.get(b.id)!, 0);
 
       const donorSurplus = Math.max(0, donorTotalAtp - donorProtectedUnits);
       const maxFromBatch = Math.min(batchAtp, donorSurplus);
@@ -295,6 +301,7 @@ export function buildRedistributionPlan(params: {
       candidates.push({
         donorId,
         batchId: batch.id,
+        batchExpiryDate: batch.expiryDate,
         route,
         arrivalDate,
         expiryMarginDays,
@@ -315,7 +322,6 @@ export function buildRedistributionPlan(params: {
       if (remainingNeed <= 0) break;
       const desiredPacks = Math.ceil(remainingNeed / need.product.packSize);
       const allocatedPacks = Math.min(desiredPacks, cand.maxPacks);
-      if (allocatedPacks <= 0) continue;
 
       const allocatedUnits = allocatedPacks * need.product.packSize;
       const metrics = computeShipmentMetrics(allocatedUnits, need.product);
@@ -323,7 +329,7 @@ export function buildRedistributionPlan(params: {
       // Reserve in shared planning state
       remainingBatchAtp.set(
         cand.batchId,
-        (remainingBatchAtp.get(cand.batchId) ?? 0) - allocatedUnits
+        remainingBatchAtp.get(cand.batchId)! - allocatedUnits
       );
       routeUsedVolume.set(
         cand.route.id,
@@ -348,9 +354,7 @@ export function buildRedistributionPlan(params: {
           {
             arrivalDate: cand.arrivalDate,
             quantity: allocatedUnits,
-            expiryDate:
-              state.batches.find((b) => b.id === cand.batchId)?.expiryDate ??
-              addDays(cand.arrivalDate, cand.expiryMarginDays),
+            expiryDate: cand.batchExpiryDate,
           },
         ],
       });
@@ -409,7 +413,7 @@ export function buildRedistributionPlan(params: {
       ];
 
       proposals.push({
-        id: `TRF-${proposals.length + 1}-${cand.donorId.replace("FAC-", "")}-${need.facilityId.replace("FAC-", "")}`,
+        id: `TRF-${cand.donorId.replace("FAC-", "")}-${need.facilityId.replace("FAC-", "")}-${need.productId}-${cand.batchId}`,
         donorFacilityId: cand.donorId,
         recipientFacilityId: need.facilityId,
         productId: need.productId,

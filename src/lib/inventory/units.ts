@@ -1,5 +1,6 @@
 import type { Product } from "@/types/domain";
 
+/** Validates that physical inventory quantities are finite non-negative integers. */
 export function assertWholeNonNegative(value: number, label: string): number {
   if (!Number.isFinite(value) || !Number.isInteger(value) || value < 0) {
     throw new Error(`${label} must be a non-negative integer, got ${value}`);
@@ -19,6 +20,7 @@ export function packsToBaseUnits(packs: number, product: Product): number {
   return packs * product.packSize;
 }
 
+/** Rounds a needed base-unit quantity up to whole sealed packs, honoring `minOrderPacks`. */
 export function roundUpToPacks(
   neededBaseUnits: number,
   product: Product,
