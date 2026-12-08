@@ -13,6 +13,7 @@ interface NetworkMapProps {
   onSelectFacility: (facilityId: string) => void;
 }
 
+/** Schematic SVG network topology with interactive facility selection and route table equivalent. */
 export function NetworkMap({
   facilities,
   routes,

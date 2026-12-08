@@ -2,6 +2,10 @@ import { NextResponse } from "next/server";
 
 export const runtime = "nodejs";
 
+/**
+ * Returns minimal boolean readiness flags for Gemini, Groq, and Upstash Redis
+ * without exposing credentials, inventory payloads, or stack details.
+ */
 export async function GET() {
   return NextResponse.json(
     {

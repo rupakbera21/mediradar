@@ -29,6 +29,7 @@ interface WorkspaceAppProps {
   initialEvalReport: EvalSummaryReport | null;
 }
 
+/** Top-level MediRadar workstation shell composing the 5 operational screens, role selector, and AI panel. */
 export function WorkspaceApp({ initialEvalReport }: WorkspaceAppProps) {
   const {
     spec,

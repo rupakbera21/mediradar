@@ -27,6 +27,10 @@ const AiRequestSchema = z
   })
   .strict();
 
+/**
+ * Executes a bounded, quota-admitted AI decision-support request against
+ * the current workspace scenario and ledger snapshot using read-only tools.
+ */
 export async function POST(request: Request) {
   const bodyRes = await readBoundedJsonBody(request, 256 * 1024);
   if (!bodyRes.ok) {

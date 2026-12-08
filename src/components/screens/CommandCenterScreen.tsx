@@ -26,6 +26,7 @@ interface CommandCenterScreenProps {
   onOpenWorkbench: () => void;
 }
 
+/** Command Center screen prioritizing ranked shortage/expiry actions and the 3x3 challenge matrix. */
 export function CommandCenterScreen({
   analysis,
   activeTransfers,

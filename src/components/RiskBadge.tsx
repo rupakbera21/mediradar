@@ -38,6 +38,7 @@ const TIER_CONFIG: Record<
   },
 };
 
+/** Accessible risk tier badge encoding severity via text label, icon shape, and color token. */
 export function RiskBadge({ tier }: RiskBadgeProps) {
   const cfg = TIER_CONFIG[tier];
   const Icon = cfg.Icon;

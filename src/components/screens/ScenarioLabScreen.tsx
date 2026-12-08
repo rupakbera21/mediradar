@@ -22,6 +22,7 @@ interface ScenarioLabScreenProps {
   onApplyScenario: (patch: Partial<ScenarioSpec>) => void;
 }
 
+/** Bounded counterfactual Scenario Lab comparing baseline vs preview metrics on the active workspace ledger. */
 export function ScenarioLabScreen({
   spec,
   analysis,

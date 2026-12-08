@@ -162,6 +162,10 @@ const PreviewScenarioArgs = z.object({
   targetProductIds: z.array(z.string()).max(10).optional(),
 });
 
+/**
+ * Executes one of the 7 whitelisted read-only or scenario-preview tools against
+ * the current EngineAnalysisResult, validating all facility and product IDs.
+ */
 export function executeWhitelistedTool(
   toolName: string,
   rawArgs: unknown,

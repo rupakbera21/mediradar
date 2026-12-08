@@ -23,6 +23,7 @@ const SUGGESTED_QUESTIONS = [
   "What happens if ORS demand doubles in the selected facilities?",
 ];
 
+/** Context-aware, read-only AI decision intelligence panel with abort-safe async handling and tool trace. */
 export function AiAssistantPanel({
   spec,
   ledger,

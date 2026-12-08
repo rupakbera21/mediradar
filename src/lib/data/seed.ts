@@ -1192,6 +1192,10 @@ function buildDistrictNetworkData(specOverride?: Partial<ScenarioSpec>): SeededS
   };
 }
 
+/**
+ * Generates deterministic synthetic scenario data (`challenge_example`, `infeasible_case`,
+ * or `district_network`) while keeping simulator-only `latentFutureDemand` separate from observable history.
+ */
 export function buildSeededScenario(
   scenarioId: ScenarioSpec["scenarioId"],
   specOverride?: Partial<ScenarioSpec>

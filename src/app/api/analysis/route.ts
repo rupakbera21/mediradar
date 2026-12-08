@@ -16,6 +16,10 @@ const AnalysisRequestSchema = z
 const MAX_CACHE_ENTRIES = 32;
 const analysisCache = new Map<string, EngineAnalysisResult>();
 
+/**
+ * Recomputes authoritative forecast, risk, redistribution, and procurement plans
+ * from a validated ScenarioSpec and optional client LedgerState snapshot.
+ */
 export async function POST(request: Request) {
   const bodyRes = await readBoundedJsonBody(request, 256 * 1024);
   if (!bodyRes.ok) {

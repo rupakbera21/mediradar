@@ -20,6 +20,7 @@ interface StockRunwayChartProps {
   supplierOrders: SupplierOrder[];
 }
 
+/** Reusable stock runway SVG chart with P10-P90 uncertainty band, arrival/expiry markers, and table toggle. */
 export function StockRunwayChart({
   facilityName,
   product,

@@ -72,6 +72,10 @@ export function applyScenarioToLedger(
   return next;
 }
 
+/**
+ * Runs the end-to-end deterministic supply analysis pipeline (forecasting, FEFO simulation,
+ * redistribution, procurement, and typed grounding facts) for a ScenarioSpec and optional ledger.
+ */
 export function runSupplyAnalysis(
   spec: ScenarioSpec,
   ledgerOverride?: LedgerState

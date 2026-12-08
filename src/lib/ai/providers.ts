@@ -333,6 +333,10 @@ function extractScenarioPatchFromTrace(
   return undefined;
 }
 
+/**
+ * Orchestrates Gemini primary -> Groq fallback -> deterministic engine fallback
+ * with native tool calling, circuit breaking, and strict claim grounding validation.
+ */
 export async function runAiDecisionAssistant(params: {
   task: AiTaskType;
   question: string;

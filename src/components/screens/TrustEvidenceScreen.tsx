@@ -38,6 +38,7 @@ interface TrustEvidenceScreenProps {
   initialEvalReport: EvalSummaryReport | null;
 }
 
+/** Methodology, domain guardrails, and offline synthetic evaluation results view. */
 export function TrustEvidenceScreen({ initialEvalReport }: TrustEvidenceScreenProps) {
   return (
     <div className="space-y-4">

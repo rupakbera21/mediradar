@@ -34,6 +34,10 @@ export const DEFAULT_SCENARIO_SPEC: ScenarioSpec = {
   seed: 202604,
 };
 
+/**
+ * Computes a complete semantic context identity covering all ScenarioSpec fields,
+ * ledger snapshot state, committed workflow records, and monotonic generation.
+ */
 export function computeWorkspaceContextKey(params: {
   spec: ScenarioSpec;
   ledger: LedgerState;
@@ -79,6 +83,10 @@ function upsertById<T extends { id: string }>(list: T[], item: T): T[] {
   return next;
 }
 
+/**
+ * Shared client workspace state hook managing scenario presets, local demo role authorization,
+ * committed transfer/purchase lifecycles, and persistent storage recovery.
+ */
 export function useWorkspace() {
   const [spec, setSpec] = useState<ScenarioSpec>(DEFAULT_SCENARIO_SPEC);
   const [customLedger, setCustomLedger] = useState<LedgerState | undefined>(undefined);

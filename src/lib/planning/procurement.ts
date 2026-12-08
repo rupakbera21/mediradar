@@ -18,6 +18,11 @@ export interface ProcurementPlanResult {
 const REVIEW_PERIOD_DAYS = 14;
 const SAFETY_BUFFER_DAYS = 7;
 
+/**
+ * Explainable order-up-to procurement planner.
+ * Accounts for usable stock, confirmed orders, in-transit stock, planned transfers,
+ * expected expiry losses, pack/MOQ rounding, and budget limits without double-counting.
+ */
 export function buildProcurementPlan(params: {
   state: LedgerState;
   products: Product[];

@@ -498,6 +498,10 @@ export function renderClaimsDeterministically(
     .join("\n");
 }
 
+/**
+ * Validates every quantitative sentence/clause in an assistant response against
+ * metric-bound TypedFactClaims from successful tool outputs and cited baseline facts.
+ */
 export function validateGroundedResponse(params: {
   answer: string;
   citedFactIds: string[];

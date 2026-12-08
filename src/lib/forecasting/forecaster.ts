@@ -39,6 +39,11 @@ function crostonSbaMean(values: number[], alpha = 0.2): { mean: number; pNonZero
   return { mean, pNonZero: Math.min(1, 1 / p), avgSize: z };
 }
 
+/**
+ * Fits a demand forecast strictly on observations on or before `asOfDate`.
+ * Automatically selects `low_info_fallback`, `moving_average`, `croston_sba`,
+ * or `seasonal_naive` based on history length, intermittency, and surge signals.
+ */
 export function forecastFacilityProduct(params: {
   records: ConsumptionRecord[];
   facilityId: string;

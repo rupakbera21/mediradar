@@ -24,6 +24,7 @@ interface InventoryDetailScreenProps {
   onSelectPair: (facilityId: string, productId: string) => void;
 }
 
+/** Searchable inventory, batch risk ledger, stock runway chart, and data-quality quarantine log. */
 export function InventoryDetailScreen({
   analysis,
   filteredRisks,

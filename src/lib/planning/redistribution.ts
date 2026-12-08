@@ -28,6 +28,11 @@ export interface RedistributionPlanResult {
 const DONOR_PROTECTION_DAYS = 14;
 const MIN_SHELF_LIFE_MARGIN_DAYS = 7;
 
+/**
+ * Deterministic constraint-aware redistribution heuristic.
+ * Enforces exact SKU match, 14-day donor protection, cold-chain/storage compatibility,
+ * shelf-life margin at arrival, whole packs, route volume/weight, and recipient capacity.
+ */
 export function buildRedistributionPlan(params: {
   state: LedgerState;
   facilities: Facility[];

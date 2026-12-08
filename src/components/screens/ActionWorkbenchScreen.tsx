@@ -45,6 +45,7 @@ interface ActionWorkbenchScreenProps {
   onRecalculatePurchase: (purchase: PurchaseProposal) => void;
 }
 
+/** Action Workbench for reviewing, approving, dispatching, receiving, and recovering transfer/purchase proposals. */
 export function ActionWorkbenchScreen({
   analysis,
   role,

@@ -19,6 +19,7 @@ export interface LoadedWorkspace {
   recoveredFromCorrupt: boolean;
 }
 
+/** Loads and validates persisted synthetic workspace state, recovering safely from corrupt JSON. */
 export function loadWorkspaceFromStorage(fallbackSpec: ScenarioSpec): LoadedWorkspace {
   try {
     if (typeof window === "undefined" || !window.localStorage) {

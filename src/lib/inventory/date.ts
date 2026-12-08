@@ -2,6 +2,7 @@ import type { DateOnly } from "@/types/domain";
 
 const MS_PER_DAY = 86_400_000;
 
+/** Parses a validated `YYYY-MM-DD` simulation calendar date into UTC milliseconds. */
 export function parseDateOnly(date: DateOnly): number {
   const parts = date.split("-");
   if (parts.length !== 3) {
@@ -48,6 +49,7 @@ export function dayOfWeek(date: DateOnly): number {
   return new Date(parseDateOnly(date)).getUTCDay();
 }
 
+/** Formats integer minor currency units (`paise`) as Indian Rupees (INR). */
 export function formatInrFromPaise(paise: number): string {
   const rupees = paise / 100;
   return new Intl.NumberFormat("en-IN", {
