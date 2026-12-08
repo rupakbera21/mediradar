@@ -12,8 +12,8 @@ import type {
 } from "@/types/domain";
 import { buildSeededScenario } from "@/lib/data/seed";
 import { forecastFacilityProduct } from "@/lib/forecasting/forecaster";
-import { fpKey, type LedgerState } from "@/lib/inventory/ledger";
-import { formatInrFromPaise } from "@/lib/inventory/date";
+import { cloneLedgerState, fpKey, type LedgerState } from "@/lib/inventory/ledger";
+import { addDays, formatInrFromPaise } from "@/lib/inventory/date";
 import { simulateFacilityProductRisk } from "@/lib/simulation/fefoSim";
 import { buildProcurementPlan } from "./procurement";
 import {
@@ -47,12 +47,39 @@ export interface EngineAnalysisResult {
   facts: Fact[];
 }
 
+/**
+ * Pure scenario transformation applied to a ledger snapshot without mutating the input.
+ * Uses each order's baseline (orderDate + leadTimeDays) so repeated previews never compound delays.
+ */
+export function applyScenarioToLedger(
+  baseLedger: LedgerState,
+  spec: ScenarioSpec
+): LedgerState {
+  const next = cloneLedgerState(baseLedger);
+  for (const order of next.supplierOrders) {
+    if (order.status === "placed" || order.status === "in_transit") {
+      const baselineArrival = addDays(order.orderDate, order.leadTimeDays);
+      order.expectedArrivalDate = addDays(baselineArrival, spec.supplierDelayDays);
+    }
+  }
+  if (spec.coldChainExcursionBatchIds.length > 0) {
+    for (const batch of next.batches) {
+      if (spec.coldChainExcursionBatchIds.includes(batch.id)) {
+        batch.status = "temp_excursion_blocked";
+      }
+    }
+  }
+  return next;
+}
+
 export function runSupplyAnalysis(
   spec: ScenarioSpec,
   ledgerOverride?: LedgerState
 ): EngineAnalysisResult {
   const seeded = buildSeededScenario(spec.scenarioId, spec);
-  const ledger = ledgerOverride ?? seeded.initialLedger;
+  const ledger = ledgerOverride
+    ? applyScenarioToLedger(ledgerOverride, spec)
+    : seeded.initialLedger;
 
   const forecastsMap = new Map<string, ForecastResult>();
   const risksMap = new Map<string, RiskResult>();

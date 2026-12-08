@@ -272,6 +272,17 @@ describe("MediRadar AI Tools, Grounding & Fallbacks", () => {
     // Should preserve revision 2 (approved reservation), not reset to revision 1
     expect(updatedAnalysis.revision).toBe(2);
     expect(prevOut.evidenceIds).toContain("PREVIEW-SUMMARY");
+
+    // C1: effectiveSupplierOrders in previewScenario shows PO-EXT-101 shifted to 2026-12-23 while ledger stays 2026-12-16
+    const orders = (
+      prevOut.data as {
+        effectiveSupplierOrders: Array<{ id: string; expectedArrivalDate: string }>;
+      }
+    ).effectiveSupplierOrders;
+    expect(orders.find((o) => o.id === "PO-EXT-101")?.expectedArrivalDate).toBe("2026-12-23");
+    expect(
+      updatedAnalysis.ledger.supplierOrders.find((o) => o.id === "PO-EXT-101")?.expectedArrivalDate
+    ).toBe("2026-12-16");
   });
 
   test("engine fallback produces grounded answer with tool trace and scenario preview", async () => {

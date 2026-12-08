@@ -461,6 +461,13 @@ export function executeWhitelistedTool(
         data: {
           isPreview: true,
           previewSpec,
+          effectiveSupplierOrders: preview.ledger.supplierOrders.map((o) => ({
+            id: o.id,
+            facilityId: o.facilityId,
+            productId: o.productId,
+            status: o.status,
+            expectedArrivalDate: o.expectedArrivalDate,
+          })),
           baselineSummary: analysis.summary,
           previewSummary: preview.summary,
           topAtRisk: preview.risks.slice(0, 5).map((r) => {
