@@ -58,6 +58,9 @@ export function WorkspaceApp({ initialEvalReport }: WorkspaceAppProps) {
   const [activeTab, setActiveTab] = useState<NavTab>("command");
   const [darkMode, setDarkMode] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
+  const [highContrast, setHighContrast] = useState(false);
+  const [largeText, setLargeText] = useState(false);
+  const [readableFont, setReadableFont] = useState(false);
   const [showAssistant, setShowAssistant] = useState(true);
   const [selectedPair, setSelectedPair] = useState<{ facilityId: string; productId: string } | null>({
     facilityId: "FAC-A",
@@ -82,6 +85,18 @@ export function WorkspaceApp({ initialEvalReport }: WorkspaceAppProps) {
       if (savedMotion === "true") {
         setReducedMotion(true);
         document.documentElement.classList.add("reduced-motion");
+      }
+      if (localStorage.getItem("mediradar:high_contrast") === "true") {
+        setHighContrast(true);
+        document.documentElement.classList.add("high-contrast");
+      }
+      if (localStorage.getItem("mediradar:text_size") === "large") {
+        setLargeText(true);
+        document.documentElement.classList.add("text-large");
+      }
+      if (localStorage.getItem("mediradar:readable_font") === "true") {
+        setReadableFont(true);
+        document.documentElement.classList.add("readable-font");
       }
     } catch {
       // Ignore storage errors
@@ -122,6 +137,39 @@ export function WorkspaceApp({ initialEvalReport }: WorkspaceAppProps) {
     document.documentElement.classList.toggle("reduced-motion", next);
     try {
       localStorage.setItem("mediradar:reduced_motion", String(next));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  function toggleHighContrast() {
+    const next = !highContrast;
+    setHighContrast(next);
+    document.documentElement.classList.toggle("high-contrast", next);
+    try {
+      localStorage.setItem("mediradar:high_contrast", String(next));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  function toggleLargeText() {
+    const next = !largeText;
+    setLargeText(next);
+    document.documentElement.classList.toggle("text-large", next);
+    try {
+      localStorage.setItem("mediradar:text_size", next ? "large" : "default");
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  function toggleReadableFont() {
+    const next = !readableFont;
+    setReadableFont(next);
+    document.documentElement.classList.toggle("readable-font", next);
+    try {
+      localStorage.setItem("mediradar:readable_font", String(next));
     } catch {
       // Ignore storage errors
     }
@@ -295,8 +343,8 @@ export function WorkspaceApp({ initialEvalReport }: WorkspaceAppProps) {
 
               <button
                 type="button"
+                aria-pressed={reducedMotion}
                 onClick={toggleReducedMotion}
-                aria-label="Toggle reduced motion"
                 title="Toggle reduced motion"
                 className={`rounded border px-2 py-1 text-xs ${
                   reducedMotion
@@ -304,7 +352,47 @@ export function WorkspaceApp({ initialEvalReport }: WorkspaceAppProps) {
                     : "border-[var(--border-default)]"
                 }`}
               >
-                {reducedMotion ? "Motion: Off" : "Motion: Auto"}
+                Reduced Motion
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={highContrast}
+                onClick={toggleHighContrast}
+                className={`rounded border px-2 py-1 text-xs ${
+                  highContrast
+                    ? "border-[var(--brand-teal)] bg-[var(--bg-subtle)] text-[var(--brand-teal)]"
+                    : "border-[var(--border-default)]"
+                }`}
+              >
+                High Contrast
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={largeText}
+                onClick={toggleLargeText}
+                className={`rounded border px-2 py-1 text-xs ${
+                  largeText
+                    ? "border-[var(--brand-teal)] bg-[var(--bg-subtle)] text-[var(--brand-teal)]"
+                    : "border-[var(--border-default)]"
+                }`}
+              >
+                Large Text
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={readableFont}
+                onClick={toggleReadableFont}
+                title="Increases letter and word spacing for readability"
+                className={`rounded border px-2 py-1 text-xs ${
+                  readableFont
+                    ? "border-[var(--brand-teal)] bg-[var(--bg-subtle)] text-[var(--brand-teal)]"
+                    : "border-[var(--border-default)]"
+                }`}
+              >
+                Wide Spacing
               </button>
 
               <button

@@ -19,7 +19,9 @@ jest.mock("@upstash/ratelimit", () => ({
 
 import {
   buildEngineExplanation,
+  renderClaimsDeterministically,
   validateGroundedResponse,
+  validateTypedClaims,
 } from "@/lib/ai/grounding";
 import { classifyProviderError, runAiDecisionAssistant } from "@/lib/ai/providers";
 import { executeWhitelistedTool, type ToolCallTrace } from "@/lib/ai/tools";
@@ -390,6 +392,121 @@ describe("MediRadar AI Tools, Grounding & Fallbacks", () => {
     expect(fallbackRes.groundingPassed).toBe(true);
     expect(fallbackRes.groundingNote).toMatch(/failed grounding/i);
 
+    process.env.GEMINI_API_KEY = prevKey;
+    process.env.GROQ_API_KEY = prevGroq;
+  });
+
+  test("executes getForecast, getBatches, getProposal tools and validates structured claims", () => {
+    const analysis = runSupplyAnalysis(challengeSpec);
+
+    const fcOut = executeWhitelistedTool(
+      "getForecast",
+      { facilityId: "FAC-A", productId: "MED-X" },
+      analysis
+    );
+    expect(fcOut.ok).toBe(true);
+
+    const batOut = executeWhitelistedTool(
+      "getBatches",
+      { facilityId: "FAC-B", productId: "MED-X" },
+      analysis
+    );
+    expect(batOut.ok).toBe(true);
+
+    const trf = analysis.transferProposals[0]!;
+    const propOut = executeWhitelistedTool("getProposal", { proposalId: trf.id }, analysis);
+    expect(propOut.ok).toBe(true);
+
+    const missingProp = executeWhitelistedTool(
+      "getProposal",
+      { proposalId: "TRF-NONEXISTENT" },
+      analysis
+    );
+    expect(missingProp.ok).toBe(false);
+
+    const trace: ToolCallTrace[] = [
+      {
+        toolName: "getProposal",
+        args: { proposalId: trf.id },
+        ok: true,
+        summary: propOut.summary,
+        evidenceIds: propOut.evidenceIds,
+        resultData: propOut.data,
+      },
+    ];
+    const claims = [
+      {
+        context: "baseline" as const,
+        facilityId: trf.recipientFacilityId,
+        productId: trf.productId,
+        metric: "transfer_quantity" as const,
+        value: trf.quantity,
+        unit: "tablets",
+        revision: analysis.revision,
+        evidenceId: `PROP-${trf.id}`,
+      },
+    ];
+    expect(validateTypedClaims(claims, analysis, trace).valid).toBe(true);
+    expect(renderClaimsDeterministically(claims, analysis)).toContain(`${trf.quantity} tablets`);
+  });
+
+  test("Gemini failure falls back to mocked Groq provider cleanly", async () => {
+    const analysis = runSupplyAnalysis(challengeSpec);
+    const prevKey = process.env.GEMINI_API_KEY;
+    const prevGroq = process.env.GROQ_API_KEY;
+    const prevFetch = global.fetch;
+
+    process.env.GEMINI_API_KEY = "mock-gemini";
+    process.env.GROQ_API_KEY = "mock-groq";
+
+    mockGenerateContent.mockRejectedValueOnce(new Error("429 rate limit exceeded"));
+    global.fetch = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                role: "assistant",
+                tool_calls: [
+                  {
+                    id: "tc-1",
+                    function: {
+                      name: "getStock",
+                      arguments: JSON.stringify({ facilityId: "FAC-A", productId: "MED-X" }),
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                role: "assistant",
+                content: "Facility A has 5 tablets of Medicine X available.",
+              },
+            },
+          ],
+        }),
+      }) as unknown as typeof fetch;
+
+    const res = await runAiDecisionAssistant({
+      task: "askInventory",
+      question: "How much Medicine X is at Facility A?",
+      analysis,
+      allowPaidProvider: true,
+    });
+    expect(res.providerUsed).toBe("groq");
+    expect(res.groundingPassed).toBe(true);
+
+    global.fetch = prevFetch;
     process.env.GEMINI_API_KEY = prevKey;
     process.env.GROQ_API_KEY = prevGroq;
   });

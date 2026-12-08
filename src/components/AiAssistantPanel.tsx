@@ -236,6 +236,7 @@ export function AiAssistantPanel({
             <button
               type="button"
               aria-expanded={showTrace}
+              aria-controls="ai-tool-trace-panel"
               onClick={() => setShowTrace((s) => !s)}
               className="inline-flex items-center gap-1 font-medium text-[var(--brand-teal)] hover:underline"
             >
@@ -246,7 +247,10 @@ export function AiAssistantPanel({
           </div>
 
           {showTrace && (
-            <div className="space-y-1.5 border-t border-[var(--border-default)] pt-2 text-xs">
+            <div
+              id="ai-tool-trace-panel"
+              className="space-y-1.5 border-t border-[var(--border-default)] pt-2 text-xs"
+            >
               {response.toolTrace.map((t, i) => (
                 <div
                   key={`${t.toolName}-${i}`}

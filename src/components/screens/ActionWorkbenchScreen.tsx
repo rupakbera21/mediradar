@@ -133,9 +133,9 @@ export function ActionWorkbenchScreen({
                 className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-4 text-xs"
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono-tabular font-semibold">{t.id}</span>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="break-all font-mono-tabular font-semibold">{t.id}</span>
                       <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 font-mono-tabular font-semibold uppercase">
                         {t.status}
                       </span>
@@ -276,9 +276,9 @@ export function ActionWorkbenchScreen({
               className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-3 text-xs"
             >
               <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono-tabular font-semibold">{p.id}</span>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="break-all font-mono-tabular font-semibold">{p.id}</span>
                     <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 font-mono-tabular font-semibold uppercase">
                       {p.status}
                     </span>

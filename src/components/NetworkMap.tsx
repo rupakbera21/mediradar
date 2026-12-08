@@ -35,7 +35,7 @@ export function NetworkMap({
     <div className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-sm font-semibold">Schematic District Network</h3>
+          <h2 className="text-sm font-semibold">Schematic District Network</h2>
           <p className="text-xs text-[var(--text-secondary)]">
             Synthetic facility topology, active/closed routes, and planned transfer corridors.
           </p>
@@ -157,7 +157,12 @@ export function NetworkMap({
           </div>
         </div>
       ) : (
-        <div className="mt-3 max-h-56 overflow-auto rounded border border-[var(--border-default)]">
+        <div
+          tabIndex={0}
+          role="region"
+          aria-label="Schematic route capacity table"
+          className="mt-3 max-h-56 overflow-auto rounded border border-[var(--border-default)]"
+        >
           <table className="w-full text-left text-xs">
             <thead className="bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
               <tr>

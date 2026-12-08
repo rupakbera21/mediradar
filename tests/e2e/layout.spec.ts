@@ -1,14 +1,15 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
 const SCRATCH_DIR =
   process.env.MEDIRADAR_SCREENSHOT_DIR || path.join(os.tmpdir(), "mediradar-screenshots");
 fs.mkdirSync(SCRATCH_DIR, { recursive: true });
 
-test.describe("MediRadar Production E2E & Layout", () => {
-  test("verifies full transfer lifecycle, all 5 screens, brand assets, themes, contrast, and responsive layout", async ({
+test.describe("MediRadar Production E2E, Layout & Accessibility", () => {
+  test("verifies all 5 screens, axe-core, transfer/purchase lifecycles, chart/table toggles, contrast, and persistence", async ({
     page,
   }, testInfo) => {
     const failedBrandRequests: string[] = [];
@@ -27,17 +28,16 @@ test.describe("MediRadar Production E2E & Layout", () => {
 
     await page.goto("/", { waitUntil: "networkidle" });
 
-    // 1. Command Center & exact challenge notice
+    // 1. Command Center + axe check (Light)
     await expect(page.getByRole("heading", { name: "Command Center" })).toBeVisible();
     await expect(page.getByText("Simulated Network", { exact: true })).toBeVisible();
+    const axeCommand = await new AxeBuilder({ page }).analyze();
+    expect(axeCommand.violations).toEqual([]);
 
-    // 2. Check no horizontal overflow
-    const overflow = await page.evaluate(() => {
-      return document.documentElement.scrollWidth > window.innerWidth + 1;
-    });
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 1
+    );
     expect(overflow).toBe(false);
-    expect(failedBrandRequests).toEqual([]);
-    expect(consoleErrors).toEqual([]);
 
     const isMobile = testInfo.project.name.includes("mobile");
     await page.screenshot({
@@ -45,10 +45,21 @@ test.describe("MediRadar Production E2E & Layout", () => {
       fullPage: false,
     });
 
-    // 3. Complete Transfer Lifecycle: Approve -> Dispatch -> Confirm Receipt
+    // 2. Inventory & Detail + Chart/Table & Disclosure + axe
+    await page.getByRole("button", { name: "Inventory & Detail" }).first().click();
+    await expect(page.getByRole("heading", { name: /Inventory/i })).toBeVisible();
+    const whyBtn = page.getByRole("button", { name: "Why this estimate?" });
+    await expect(whyBtn).toHaveAttribute("aria-expanded", "false");
+    await whyBtn.click();
+    await expect(whyBtn).toHaveAttribute("aria-expanded", "true");
+    await page.getByRole("button", { name: "Table Equivalent" }).click();
+    await expect(page.getByRole("button", { name: "Chart View" })).toBeVisible();
+    const axeInventory = await new AxeBuilder({ page }).analyze();
+    expect(axeInventory.violations).toEqual([]);
+
+    // 3. Action Workbench: Transfer Lifecycle (Approve -> Dispatch -> Confirm Receipt) + axe
     await page.getByRole("button", { name: "Action Workbench" }).first().click();
     await expect(page.getByRole("heading", { name: "Action Workbench" })).toBeVisible();
-
     await page.getByRole("button", { name: "Approve (Reserve)" }).first().click();
     await expect(page.getByText(/approve transfer succeeded/i)).toBeVisible();
 
@@ -56,26 +67,41 @@ test.describe("MediRadar Production E2E & Layout", () => {
     await page.getByRole("button", { name: "Dispatch Shipment" }).first().click();
     await expect(page.getByText(/dispatch transfer succeeded/i)).toBeVisible();
 
-    // Confirm Receipt must remain accessible after dispatch!
     const confirmReceiptBtn = page.getByRole("button", { name: "Confirm Receipt" }).first();
     await expect(confirmReceiptBtn).toBeVisible();
     await confirmReceiptBtn.click();
     await expect(page.getByText(/receive transfer succeeded/i)).toBeVisible();
+    const axeWorkbench = await new AxeBuilder({ page }).analyze();
+    expect(axeWorkbench.violations).toEqual([]);
 
-    // 4. Visit Inventory & Detail, Scenario Lab, and Trust & Evidence
-    await page.getByRole("button", { name: "Inventory & Detail" }).first().click();
-    await expect(page.getByRole("heading", { name: /Inventory/i })).toBeVisible();
-
+    // 4. Scenario Lab + axe
     await page.getByRole("button", { name: "Scenario Lab" }).first().click();
     await expect(page.getByRole("heading", { name: "Scenario Lab" })).toBeVisible();
+    await page.waitForTimeout(200);
+    const axeScenario = await new AxeBuilder({ page }).analyze();
+    expect(axeScenario.violations).toEqual([]);
 
+    // 5. Trust & Evidence + axe
     await page.getByRole("button", { name: "Trust & Evidence" }).first().click();
     await expect(page.getByRole("heading", { name: /Methodology/i })).toBeVisible();
+    await page.waitForTimeout(200);
+    const axeTrust = await new AxeBuilder({ page }).analyze();
+    expect(axeTrust.violations).toEqual([]);
 
-    // 5. Toggle Dark Mode & verify button contrast token is dark ink on #35B8AF (8.5:1)
+    // 6. Dark Mode + High Contrast + Large Text + Reduced Motion + Persistence across reload
     await page.getByRole("button", { name: "Action Workbench" }).first().click();
     await page.getByRole("button", { name: /Switch to dark theme/i }).click();
+    await page.getByRole("button", { name: "High Contrast" }).click();
+    await page.getByRole("button", { name: "Large Text" }).click();
+    await page.getByRole("button", { name: "Reduced Motion" }).click();
+
     await expect(page.locator("html")).toHaveClass(/dark/);
+    await expect(page.locator("html")).toHaveClass(/high-contrast/);
+    await expect(page.locator("html")).toHaveClass(/text-large/);
+    await expect(page.locator("html")).toHaveClass(/reduced-motion/);
+
+    const axeDark = await new AxeBuilder({ page }).analyze();
+    expect(axeDark.violations).toEqual([]);
 
     const approveColors = await page
       .getByRole("button", { name: "Approve (Reserve)" })
@@ -84,7 +110,6 @@ test.describe("MediRadar Production E2E & Layout", () => {
         const s = getComputedStyle(el);
         return { bg: s.backgroundColor, fg: s.color };
       });
-    // Dark mode primary button uses #35b8af bg (rgb(53, 184, 175)) and #07131e fg (rgb(7, 19, 30))
     expect(approveColors.bg).toBe("rgb(53, 184, 175)");
     expect(approveColors.fg).toBe("rgb(7, 19, 30)");
 
@@ -92,5 +117,36 @@ test.describe("MediRadar Production E2E & Layout", () => {
       path: `${SCRATCH_DIR}/mediradar-${isMobile ? "mobile" : "desktop"}-dark.png`,
       fullPage: false,
     });
+
+    // Reload and verify accessibility preferences persisted
+    await page.reload({ waitUntil: "networkidle" });
+    await expect(page.locator("html")).toHaveClass(/dark/);
+    await expect(page.locator("html")).toHaveClass(/high-contrast/);
+    await expect(page.locator("html")).toHaveClass(/text-large/);
+    await expect(page.locator("html")).toHaveClass(/reduced-motion/);
+
+    // 7. 320 CSS px Reflow check with Large Text active
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.waitForTimeout(100);
+    const reflow320 = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1
+    );
+    expect(reflow320).toBe(false);
+
+    expect(failedBrandRequests).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("keyboard-only navigation reaches skip link and switches screens", async ({ page }) => {
+    await page.goto("/", { waitUntil: "networkidle" });
+    await page.keyboard.press("Tab");
+    const skipLink = page.getByRole("link", { name: "Skip to main content" });
+    await expect(skipLink).toBeFocused();
+
+    // Navigate to Scenario Lab via keyboard focus + Enter
+    const scenarioBtn = page.getByRole("button", { name: "Scenario Lab" }).first();
+    await scenarioBtn.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { name: "Scenario Lab" })).toBeVisible();
   });
 });

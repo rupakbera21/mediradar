@@ -90,7 +90,12 @@ export function TrustEvidenceScreen({ initialEvalReport }: TrustEvidenceScreenPr
               <span className="font-mono-tabular">{initialEvalReport.seedsCount}</span> paired seeds
             </p>
 
-            <div className="overflow-x-auto">
+            <div
+              tabIndex={0}
+              role="region"
+              aria-label="Forecast backtest evaluation table"
+              className="overflow-x-auto"
+            >
               <table className="w-full text-left">
                 <thead className="bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
                   <tr>

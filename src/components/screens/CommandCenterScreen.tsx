@@ -95,7 +95,12 @@ export function CommandCenterScreen({
               <span className="font-mono-tabular">{analysis.ledger.asOfDate}</span>.
             </p>
           </div>
-          <div className="mt-3 overflow-x-auto">
+          <div
+            tabIndex={0}
+            role="region"
+            aria-label="Challenge network stock matrix table"
+            className="mt-3 overflow-x-auto"
+          >
             <table className="w-full text-left text-xs">
               <thead className="bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
                 <tr>
@@ -141,7 +146,12 @@ export function CommandCenterScreen({
 
       <section className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-4">
         <h2 className="text-sm font-semibold">What Needs Action Today</h2>
-        <div className="mt-3 overflow-x-auto">
+        <div
+          tabIndex={0}
+          role="region"
+          aria-label="What needs action today table"
+          className="mt-3 overflow-x-auto"
+        >
           <table className="w-full text-left text-xs">
             <thead className="bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
               <tr>
@@ -221,7 +231,7 @@ export function CommandCenterScreen({
         </div>
       </section>
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid min-w-0 gap-4 lg:grid-cols-2">
         {activeDetail && (
           <StockRunwayChart
             facilityName={activeDetail.fac.name}

@@ -79,7 +79,12 @@ export function InventoryDetailScreen({
 
       <div className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-4">
         <h2 className="text-sm font-semibold">Facility-Product Risk &amp; Stock Ledger</h2>
-        <div className="mt-3 max-h-80 overflow-auto">
+        <div
+          tabIndex={0}
+          role="region"
+          aria-label="Facility-product risk and stock ledger table"
+          className="mt-3 max-h-80 overflow-auto"
+        >
           <table className="w-full text-left text-xs">
             <thead className="bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
               <tr>
@@ -128,7 +133,12 @@ export function InventoryDetailScreen({
       {analysis.dataQualityIssues.length > 0 && (
         <div className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-4">
           <h2 className="text-sm font-semibold">Data Quality &amp; Quarantine Log</h2>
-          <div className="mt-2 overflow-x-auto">
+          <div
+            tabIndex={0}
+            role="region"
+            aria-label="Data quality and quarantine log table"
+            className="mt-2 overflow-x-auto"
+          >
             <table className="w-full text-left text-xs">
               <thead className="bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
                 <tr>

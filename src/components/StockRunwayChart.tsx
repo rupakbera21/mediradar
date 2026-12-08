@@ -137,9 +137,9 @@ export function StockRunwayChart({
     <div className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h3 className="text-sm font-semibold">
+          <h2 className="text-sm font-semibold">
             Stock Runway — {facilityName} / {product.genericName}
-          </h3>
+          </h2>
           <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
             Projected available-to-promise {product.baseUnit} over {horizon.length} days from{" "}
             <span className="font-mono-tabular">{risk.asOfDate}</span>. Shaded band shows simulated
@@ -263,7 +263,12 @@ export function StockRunwayChart({
           </div>
         </div>
       ) : (
-        <div className="mt-3 max-h-56 overflow-auto rounded border border-[var(--border-default)]">
+        <div
+          tabIndex={0}
+          role="region"
+          aria-label="Stock runway forecast table"
+          className="mt-3 max-h-56 overflow-auto rounded border border-[var(--border-default)]"
+        >
           <table className="w-full text-left text-xs">
             <thead className="bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
               <tr>
@@ -306,6 +311,7 @@ export function StockRunwayChart({
         <button
           type="button"
           aria-expanded={showTech}
+          aria-controls={`why-estimate-${risk.facilityId}-${product.id}`}
           onClick={() => setShowTech((s) => !s)}
           className="mt-1.5 inline-flex items-center gap-1 text-[var(--brand-teal)] font-medium hover:underline"
         >
@@ -314,7 +320,10 @@ export function StockRunwayChart({
         </button>
 
         {showTech && (
-          <div className="mt-2 space-y-1 border-t border-[var(--border-default)] pt-2 text-[var(--text-secondary)]">
+          <div
+            id={`why-estimate-${risk.facilityId}-${product.id}`}
+            className="mt-2 space-y-1 border-t border-[var(--border-default)] pt-2 text-[var(--text-secondary)]"
+          >
             <p>
               Method: <span className="font-mono-tabular">{forecast.method}</span> (v
               {forecast.methodVersion}), Regime:{" "}

@@ -152,7 +152,12 @@ export function ScenarioLabScreen({
 
       <div className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-4">
         <h2 className="text-sm font-semibold">Current Baseline vs. Counterfactual Preview</h2>
-        <div className="mt-3 overflow-x-auto">
+        <div
+          tabIndex={0}
+          role="region"
+          aria-label="Baseline versus counterfactual comparison table"
+          className="mt-3 overflow-x-auto"
+        >
           <table className="w-full text-left text-xs">
             <thead className="bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
               <tr>
