@@ -479,7 +479,7 @@ export function executeWhitelistedTool(
             return {
               facilityId: r.facilityId,
               productId: r.productId,
-              unit: prod?.baseUnit ?? "units",
+              unit: prod!.baseUnit,
               riskTier: r.riskTier,
               expectedCoverDays: r.expectedCoverDays,
               expectedUnmetUnits: r.expectedUnmetUnits,

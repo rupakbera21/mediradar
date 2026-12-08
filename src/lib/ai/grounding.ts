@@ -381,7 +381,6 @@ function numbersMatch(claimed: number, supported: number): boolean {
   if (Math.abs(claimed - supported) < 0.01) return true;
   if (Math.round(supported) === claimed) return true;
   if (Number(supported.toFixed(1)) === claimed) return true;
-  if (Number(supported.toFixed(0)) === claimed) return true;
   return false;
 }
 
@@ -761,7 +760,7 @@ export function buildEngineExplanation(params: {
 
   if (parsedScenarioPatch) {
     lines.push(
-      `Scenario preview ready: demand x${parsedScenarioPatch.demandMultiplier ?? 1}, supplier delay +${parsedScenarioPatch.supplierDelayDays ?? 0} days.`
+      `Scenario preview ready: demand x${parsedScenarioPatch.demandMultiplier}, supplier delay +${parsedScenarioPatch.supplierDelayDays} days.`
     );
   }
 

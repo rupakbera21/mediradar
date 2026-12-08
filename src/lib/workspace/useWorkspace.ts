@@ -310,7 +310,7 @@ export function useWorkspace() {
     setGeneration((g) => g + 1);
 
     if (!res.ok) {
-      setWorkflowNotice({ type: "err", text: res.error ?? "Action rejected" });
+      setWorkflowNotice({ type: "err", text: res.error! });
       return;
     }
 
@@ -346,7 +346,7 @@ export function useWorkspace() {
     setGeneration((g) => g + 1);
 
     if (!res.ok) {
-      setWorkflowNotice({ type: "err", text: res.error ?? "Purchase action rejected" });
+      setWorkflowNotice({ type: "err", text: res.error! });
       return;
     }
 

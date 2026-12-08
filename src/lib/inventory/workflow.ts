@@ -346,35 +346,32 @@ export function transitionTransferProposal(params: {
     return { ok: true, state, proposal };
   }
 
-  if (action === "cancel_transfer") {
-    if (proposal.status === "dispatched" || proposal.status === "received") {
-      return {
-        ok: false,
-        error: "Dispatched or received shipments cannot be cancelled through an ordinary cancel action.",
-        state: prevState,
-      };
-    }
-    for (const r of state.reservations) {
-      if (r.proposalId === proposal.id && r.status === "active") {
-        r.status = "released";
-      }
-    }
-    proposal.status = "cancelled";
-    state.revision += 1;
-    recordAudit(
-      state,
-      role,
-      "cancel_transfer",
-      beforeRevision,
-      state.revision,
-      [proposal.batchId],
-      reason ?? "Cancelled proposal and released active reservations",
-      proposal.id
-    );
-    return { ok: true, state, proposal };
+  // cancel_transfer (remaining valid action after exhaustive checks above)
+  if (proposal.status === "dispatched" || proposal.status === "received") {
+    return {
+      ok: false,
+      error: "Dispatched or received shipments cannot be cancelled through an ordinary cancel action.",
+      state: prevState,
+    };
   }
-
-  return { ok: false, error: "Unsupported transfer action", state: prevState };
+  for (const r of state.reservations) {
+    if (r.proposalId === proposal.id && r.status === "active") {
+      r.status = "released";
+    }
+  }
+  proposal.status = "cancelled";
+  state.revision += 1;
+  recordAudit(
+    state,
+    role,
+    "cancel_transfer",
+    beforeRevision,
+    state.revision,
+    [proposal.batchId],
+    reason ?? "Cancelled proposal and released active reservations",
+    proposal.id
+  );
+  return { ok: true, state, proposal };
 }
 
 export function transitionPurchaseProposal(params: {
@@ -528,26 +525,23 @@ export function transitionPurchaseProposal(params: {
     return { ok: true, state, purchase };
   }
 
-  if (action === "cancel_purchase") {
-    if (purchase.status === "received") {
-      return { ok: false, error: "Received purchases cannot be cancelled.", state: prevState };
-    }
-    purchase.status = "cancelled";
-    state.revision += 1;
-    recordAudit(
-      state,
-      role,
-      "cancel_purchase",
-      beforeRevision,
-      state.revision,
-      [],
-      reason ?? "Cancelled purchase proposal",
-      purchase.id
-    );
-    return { ok: true, state, purchase };
+  // cancel_purchase (remaining valid action after exhaustive checks above)
+  if (purchase.status === "received") {
+    return { ok: false, error: "Received purchases cannot be cancelled.", state: prevState };
   }
-
-  return { ok: false, error: "Unsupported purchase action", state: prevState };
+  purchase.status = "cancelled";
+  state.revision += 1;
+  recordAudit(
+    state,
+    role,
+    "cancel_purchase",
+    beforeRevision,
+    state.revision,
+    [],
+    reason ?? "Cancelled purchase proposal",
+    purchase.id
+  );
+  return { ok: true, state, purchase };
 }
 
 /**

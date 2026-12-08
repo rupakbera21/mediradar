@@ -79,12 +79,12 @@ export function classifyProviderError(err: unknown): {
 function toGeminiSchema(def: SharedToolDefinition["parameters"]): Schema {
   const properties: Record<string, Schema> = {};
   for (const [key, prop] of Object.entries(def.properties)) {
-    const typeMap: Record<string, Type> = {
+    const typeMap: Record<SharedToolDefinition["parameters"]["properties"][string]["type"], Type> = {
       string: Type.STRING,
       integer: Type.INTEGER,
       number: Type.NUMBER,
     };
-    properties[key] = { type: typeMap[prop.type] ?? Type.STRING };
+    properties[key] = { type: typeMap[prop.type] };
   }
   return {
     type: Type.OBJECT,
@@ -125,13 +125,11 @@ function buildSystemInstruction(analysis: EngineAnalysisResult): string {
 }
 
 async function runGeminiWithTools(params: {
+  apiKey: string;
   question: string;
   analysis: EngineAnalysisResult;
 }): Promise<{ text: string; toolTrace: ToolCallTrace[]; evidenceIds: string[] }> {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) throw new Error("401 Missing GEMINI_API_KEY");
-
-  const ai = new GoogleGenAI({ apiKey });
+  const ai = new GoogleGenAI({ apiKey: params.apiKey });
   const toolTrace: ToolCallTrace[] = [];
   const evidenceIds = new Set<string>();
   const seenCalls = new Set<string>();
@@ -217,11 +215,11 @@ async function runGeminiWithTools(params: {
 }
 
 async function runGroqWithTools(params: {
+  apiKey: string;
   question: string;
   analysis: EngineAnalysisResult;
 }): Promise<{ text: string; toolTrace: ToolCallTrace[]; evidenceIds: string[] }> {
-  const apiKey = process.env.GROQ_API_KEY?.trim();
-  if (!apiKey) throw new Error("401 Missing GROQ_API_KEY");
+  const apiKey = params.apiKey;
 
   const toolTrace: ToolCallTrace[] = [];
   const evidenceIds = new Set<string>();
@@ -369,9 +367,10 @@ export async function runAiDecisionAssistant(params: {
   let lastGroundingReason: string | undefined;
 
   // 1. Try Gemini Primary
-  if (process.env.GEMINI_API_KEY?.trim() && !isCircuitOpen("gemini")) {
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  if (geminiKey && !isCircuitOpen("gemini")) {
     try {
-      const res = await runGeminiWithTools({ question, analysis });
+      const res = await runGeminiWithTools({ apiKey: geminiKey, question, analysis });
       const check = validateGroundedResponse({
         answer: res.text,
         citedFactIds: res.evidenceIds,
@@ -404,9 +403,10 @@ export async function runAiDecisionAssistant(params: {
   }
 
   // 2. Try Groq Fallback
-  if (process.env.GROQ_API_KEY?.trim() && !isCircuitOpen("groq")) {
+  const groqKey = process.env.GROQ_API_KEY?.trim();
+  if (groqKey && !isCircuitOpen("groq")) {
     try {
-      const res = await runGroqWithTools({ question, analysis });
+      const res = await runGroqWithTools({ apiKey: groqKey, question, analysis });
       const check = validateGroundedResponse({
         answer: res.text,
         citedFactIds: res.evidenceIds,

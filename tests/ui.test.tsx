@@ -13,7 +13,7 @@ jest.mock("lucide-react", () => {
   );
 });
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { axe, toHaveNoViolations } from "jest-axe";
 import { BrandLogo } from "@/components/BrandLogo";
 import { RiskBadge } from "@/components/RiskBadge";
@@ -23,6 +23,7 @@ import { WORKSPACE_STORAGE_KEY } from "@/lib/workspace/persistence";
 import {
   computeWorkspaceContextKey,
   DEFAULT_SCENARIO_SPEC,
+  useWorkspace,
 } from "@/lib/workspace/useWorkspace";
 
 expect.extend(toHaveNoViolations);
@@ -229,5 +230,68 @@ describe("MediRadar UI, Workflow Integration & Accessibility", () => {
     const rows = screen.getAllByRole("row");
     // All reserved column cells should be 0
     expect(rows.some((r) => r.textContent?.includes("Facility B"))).toBe(true);
+  });
+
+  test("Purchase lifecycle, scenario recalculation, unauthorized action guard, and resetWorkspace via UI", () => {
+    localStorage.clear();
+    render(<WorkspaceApp initialEvalReport={null} />);
+
+    // 1. Approve first purchase -> Scenario Lab Apply Scenario -> Recalculate purchase
+    fireEvent.click(screen.getAllByRole("button", { name: "Action Workbench" })[0]!);
+    fireEvent.click(screen.getAllByRole("button", { name: "Approve" })[0]!);
+    expect(screen.getByText(/approve purchase succeeded/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Scenario Lab" })[0]!);
+    fireEvent.click(screen.getByRole("button", { name: "Apply Scenario" }));
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Action Workbench" })[0]!);
+    const recalcBtns = screen.getAllByRole("button", { name: "Recalculate" });
+    fireEvent.click(recalcBtns[recalcBtns.length - 1]!);
+    expect(screen.getByText(/Recalculated PUR-/i)).toBeInTheDocument();
+
+    // 2. Approve -> District Officer Place (Simulated) -> Store Manager Receive Order
+    fireEvent.click(screen.getAllByRole("button", { name: "Approve" })[0]!);
+    const roleSelect = screen.getByLabelText("Demo Role:");
+    fireEvent.change(roleSelect, { target: { value: "district_officer" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Place (Simulated)" })[0]!);
+    expect(screen.getByText(/place purchase succeeded/i)).toBeInTheDocument();
+
+    fireEvent.change(roleSelect, { target: { value: "store_manager" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Receive Order" })[0]!);
+    expect(screen.getByText(/receive purchase succeeded/i)).toBeInTheDocument();
+
+    // 3. Reset workspace button & switch to district_network
+    fireEvent.click(screen.getByRole("button", { name: "Reset workspace" }));
+    expect(screen.getByText(/Workspace reset to clean seeded snapshot/i)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Scenario preset"), {
+      target: { value: "district_network" },
+    });
+  });
+
+  test("useWorkspace defensive error branches on unauthorized transfer and purchase actions", () => {
+    localStorage.clear();
+    const { result } = renderHook(() => useWorkspace());
+    const trf = result.current.activeTransfers[0]!;
+    const pur = result.current.activePurchases[0]!;
+
+    act(() => {
+      result.current.handleTransferAction(trf, "dispatch_transfer");
+    });
+    expect(result.current.workflowNotice?.type).toBe("err");
+
+    act(() => {
+      result.current.handlePurchaseAction(pur, "place_purchase");
+    });
+    expect(result.current.workflowNotice?.type).toBe("err");
+
+    // Reject transfer & purchase, then applyScenarioPatch to cover non-approved branches (L253, L258)
+    act(() => {
+      result.current.handleTransferAction(trf, "reject_transfer");
+      result.current.handlePurchaseAction(pur, "reject_purchase");
+    });
+    act(() => {
+      result.current.applyScenarioPatch({ demandMultiplier: 1.2 }, "Applied");
+    });
+    expect(result.current.workflowNotice?.text).toBe("Applied");
   });
 });

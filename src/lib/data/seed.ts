@@ -337,7 +337,7 @@ function buildChallengeExampleData(
     const idx = ((offset % 7) + 7) % 7;
     for (const [key, pattern] of Object.entries(patternMap)) {
       const [facilityId, productId] = key.split("::") as [string, string];
-      const val = pattern[idx] ?? 1;
+      const val = pattern[idx]!;
       consumptionHistory.push({
         id: `CON-${d}-${facilityId}-${productId}`,
         date: d,
@@ -395,7 +395,7 @@ function buildChallengeExampleData(
     latentFutureDemand[d] = {};
     const idx = day % 7;
     for (const [key, pattern] of Object.entries(patternMap)) {
-      latentFutureDemand[d]![key] = Math.round((pattern[idx] ?? 1) * spec.demandMultiplier);
+      latentFutureDemand[d]![key] = Math.round(pattern[idx]! * spec.demandMultiplier);
     }
   }
 

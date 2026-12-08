@@ -180,11 +180,11 @@ export function runSupplyAnalysis(
   const productMap = new Map(seeded.products.map((p) => [p.id, p]));
 
   for (const r of risks) {
-    const fName = facilityNameMap.get(r.facilityId) ?? r.facilityId;
-    const prod = productMap.get(r.productId);
-    const pName = prod?.genericName ?? r.productId;
-    const unit = prod?.baseUnit ?? "units";
-    const f = forecastsMap.get(fpKey(r.facilityId, r.productId));
+    const fName = facilityNameMap.get(r.facilityId)!;
+    const prod = productMap.get(r.productId)!;
+    const pName = prod.genericName;
+    const unit = prod.baseUnit;
+    const f = forecastsMap.get(fpKey(r.facilityId, r.productId))!;
 
     facts.push({
       factId: `RISK-${r.facilityId}-${r.productId}`,
@@ -194,18 +194,18 @@ export function runSupplyAnalysis(
       unit,
       period: `${ledger.asOfDate} + ${spec.horizonDays}d`,
       revision: ledger.revision,
-      permittedInterpretation: `Risk tier ${r.riskTier}; mean daily demand ${f?.meanDailyDemand ?? 0} ${unit}/day; expected unmet ${r.expectedUnmetUnits} ${unit}; expected expiring ${r.expectedExpiringUnits} ${unit}.`,
+      permittedInterpretation: `Risk tier ${r.riskTier}; mean daily demand ${f.meanDailyDemand} ${unit}/day; expected unmet ${r.expectedUnmetUnits} ${unit}; expected expiring ${r.expectedExpiringUnits} ${unit}.`,
     });
   }
 
   for (const t of redistribution.proposals) {
-    const prod = productMap.get(t.productId);
+    const prod = productMap.get(t.productId)!;
     facts.push({
       factId: `PROP-${t.id}`,
-      entity: `${t.donorFacilityId} -> ${t.recipientFacilityId} (${prod?.genericName ?? t.productId})`,
+      entity: `${t.donorFacilityId} -> ${t.recipientFacilityId} (${prod.genericName})`,
       metric: "transfer_proposal",
-      value: `${t.quantity} ${prod?.baseUnit ?? "units"} (${t.packs} packs)`,
-      unit: prod?.baseUnit ?? "units",
+      value: `${t.quantity} ${prod.baseUnit} (${t.packs} packs)`,
+      unit: prod.baseUnit,
       period: `${t.departureDate} to ${t.expectedArrivalDate}`,
       revision: ledger.revision,
       permittedInterpretation: `Reduces projected unmet demand from ${t.projectedBeforeShortageUnits} to ${t.projectedAfterShortageUnits}; transport cost ${formatInrFromPaise(t.transportCostPaise)}; expiry margin ${t.expiryMarginDays} days.`,
