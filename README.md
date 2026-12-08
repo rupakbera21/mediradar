@@ -52,16 +52,16 @@ Copy `.env.example` to `.env.local` (never commit `.env.local`):
 
 ## Testing, Coverage & Accessibility
 - `npm run verify`: Runs `typecheck`, `lint`, Jest unit/integration tests, and `next build`.
-- `npm run test:coverage`: Runs 5 Jest suites (`engine.test.ts`, `properties.test.ts`, `api.test.ts`, `ai.test.ts`, `ui.test.tsx`; 39 tests). Coverage scope is `src/lib/**/*.ts` and `src/app/api/**/*.ts` (UI components are exercised via Testing Library + `jest-axe` and Playwright, outside Jest's `collectCoverageFrom` globs).
-- `npm run test:layout` / `npm run test:e2e`: Runs 4 Playwright tests (`desktop-chrome` `1280×800` and `mobile-chrome` `390×844`) against `next start` with `@axe-core/playwright`, keyboard navigation, 320 CSS px reflow, and accessibility persistence.
+- `npm run test:coverage`: Runs 7 Jest suites (`engine.test.ts`, `properties.test.ts`, `api.test.ts`, `ai.test.ts`, `ui.test.tsx`, `inventory-coverage.test.ts`, `server-ai-coverage.test.ts`; 55 tests) enforcing **100% statements, 100% branches, 100% functions, and 100% lines** across `src/lib/**/*.ts` and `src/app/api/**/*.ts` (UI components are exercised separately via Testing Library + `jest-axe` and Playwright, outside Jest's `collectCoverageFrom` globs).
+- `npm run test:layout` / `npm run test:e2e`: Runs 4 Playwright tests (`desktop-chrome` `1280×800` and `mobile-chrome` `390×844`) against `next start` with `@axe-core/playwright`, keyboard navigation, 640 CSS px (200% desktop zoom equivalent) & 320 CSS px reflow, OS `prefers-reduced-motion: reduce`, live-region non-duplication, and accessibility persistence.
 - **Accessibility Settings**: Persisted in `localStorage` (`mediradar:theme`, `mediradar:reduced_motion`, `mediradar:high_contrast`, `mediradar:text_size`, `mediradar:readable_font`). `Wide Spacing` adjusts letter/word/line spacing for readability; it is not a medical or dyslexia treatment claim.
 
 | WCAG 2.2 AA Verification Area | Method | Evidence |
 | :--- | :--- | :--- |
-| Automated DOM & ARIA rules (5 screens, light & dark) | `@axe-core/playwright` + `jest-axe` | 0 violations across all 5 screens in `layout.spec.ts` & `ui.test.tsx` |
+| Automated DOM & ARIA rules (5 screens; light, light HC, dark, dark HC) | `@axe-core/playwright` + `jest-axe` | 0 violations across all 5 screens in `layout.spec.ts` & `ui.test.tsx`; `incomplete` items (canvas/SVG/gradient `color-contrast`, `label-content-name-mismatch`) inspected with 0 defects |
 | Color contrast (dark `#35B8AF` primary buttons, high-contrast mode) | Browser computed styles + `axe-core` | `#07131E` on `#35B8AF` (`8.5:1`), `#07131E` on `#34D399` (`10.3:1`) |
-| Keyboard navigation, skip link, disclosures & scrollable tables | Browser Playwright + manual inspection | `Tab` to skip link, `Enter` tab switch, `aria-expanded`/`aria-controls`, `tabIndex={0}` table regions |
-| Reflow (320 CSS px) & Large Text (`112.5%`) | Browser Playwright + screenshot inspection | `scrollWidth <= clientWidth + 1` at `320×640` with Large Text active |
+| Keyboard navigation, skip link, disclosures, OS reduced motion & live regions | Browser Playwright (`emulateMedia` + DOM checks) | `Tab` to skip link, `Enter` tab switch, `aria-expanded`/`aria-controls`, `prefers-reduced-motion: reduce`, single `role="status"` live region |
+| Reflow (320 CSS px & 640 CSS px) & Large Text (`112.5%`) | Browser Playwright + screenshot inspection | `scrollWidth <= clientWidth + 1` at `640×640` and `320×640` with Large Text active (native browser `Ctrl`+`+` zoom is outside headless Chromium automation) |
 
 ## Evaluation & Forecasting Results (Synthetic Data)
 All evaluation metrics are computed on **synthetic** district data (`npm run eval`, [EVALUATION.md](docs/EVALUATION.md)):

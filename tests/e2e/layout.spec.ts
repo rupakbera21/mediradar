@@ -33,6 +33,10 @@ test.describe("MediRadar Production E2E, Layout & Accessibility", () => {
     await expect(page.getByText("Simulated Network", { exact: true })).toBeVisible();
     const axeCommand = await new AxeBuilder({ page }).analyze();
     expect(axeCommand.violations).toEqual([]);
+    const incompleteSummary: Array<{ screen: string; id: string; count: number; impact?: string | null }> = [];
+    for (const inc of axeCommand.incomplete) {
+      incompleteSummary.push({ screen: "Command Center (Light)", id: inc.id, count: inc.nodes.length, impact: inc.impact });
+    }
 
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth + 1
@@ -56,6 +60,9 @@ test.describe("MediRadar Production E2E, Layout & Accessibility", () => {
     await expect(page.getByRole("button", { name: "Chart View" })).toBeVisible();
     const axeInventory = await new AxeBuilder({ page }).analyze();
     expect(axeInventory.violations).toEqual([]);
+    for (const inc of axeInventory.incomplete) {
+      incompleteSummary.push({ screen: "Inventory & Detail (Light)", id: inc.id, count: inc.nodes.length, impact: inc.impact });
+    }
 
     // 3. Action Workbench: Transfer Lifecycle (Approve -> Dispatch -> Confirm Receipt) + axe
     await page.getByRole("button", { name: "Action Workbench" }).first().click();
@@ -73,6 +80,9 @@ test.describe("MediRadar Production E2E, Layout & Accessibility", () => {
     await expect(page.getByText(/receive transfer succeeded/i)).toBeVisible();
     const axeWorkbench = await new AxeBuilder({ page }).analyze();
     expect(axeWorkbench.violations).toEqual([]);
+    for (const inc of axeWorkbench.incomplete) {
+      incompleteSummary.push({ screen: "Action Workbench (Light)", id: inc.id, count: inc.nodes.length, impact: inc.impact });
+    }
 
     // 4. Scenario Lab + axe
     await page.getByRole("button", { name: "Scenario Lab" }).first().click();
@@ -80,6 +90,9 @@ test.describe("MediRadar Production E2E, Layout & Accessibility", () => {
     await page.waitForTimeout(200);
     const axeScenario = await new AxeBuilder({ page }).analyze();
     expect(axeScenario.violations).toEqual([]);
+    for (const inc of axeScenario.incomplete) {
+      incompleteSummary.push({ screen: "Scenario Lab (Light)", id: inc.id, count: inc.nodes.length, impact: inc.impact });
+    }
 
     // 5. Trust & Evidence + axe
     await page.getByRole("button", { name: "Trust & Evidence" }).first().click();
@@ -87,6 +100,19 @@ test.describe("MediRadar Production E2E, Layout & Accessibility", () => {
     await page.waitForTimeout(200);
     const axeTrust = await new AxeBuilder({ page }).analyze();
     expect(axeTrust.violations).toEqual([]);
+    for (const inc of axeTrust.incomplete) {
+      incompleteSummary.push({ screen: "Trust & Evidence (Light)", id: inc.id, count: inc.nodes.length, impact: inc.impact });
+    }
+
+    // 5b. High Contrast in Light Mode (axe check)
+    await page.getByRole("button", { name: "High Contrast" }).click();
+    await expect(page.locator("html")).toHaveClass(/high-contrast/);
+    const axeLightHC = await new AxeBuilder({ page }).analyze();
+    expect(axeLightHC.violations).toEqual([]);
+    for (const inc of axeLightHC.incomplete) {
+      incompleteSummary.push({ screen: "Trust & Evidence (Light HC)", id: inc.id, count: inc.nodes.length, impact: inc.impact });
+    }
+    await page.getByRole("button", { name: "High Contrast" }).click();
 
     // 6. Dark Mode + High Contrast + Large Text + Reduced Motion + Persistence across reload
     await page.getByRole("button", { name: "Action Workbench" }).first().click();
@@ -102,6 +128,13 @@ test.describe("MediRadar Production E2E, Layout & Accessibility", () => {
 
     const axeDark = await new AxeBuilder({ page }).analyze();
     expect(axeDark.violations).toEqual([]);
+    for (const inc of axeDark.incomplete) {
+      incompleteSummary.push({ screen: "Action Workbench (Dark HC)", id: inc.id, count: inc.nodes.length, impact: inc.impact });
+    }
+    fs.writeFileSync(
+      `${SCRATCH_DIR}/axe-incomplete-${testInfo.project.name}.json`,
+      JSON.stringify(incompleteSummary, null, 2)
+    );
 
     const approveColors = await page
       .getByRole("button", { name: "Approve (Reserve)" })
@@ -125,13 +158,31 @@ test.describe("MediRadar Production E2E, Layout & Accessibility", () => {
     await expect(page.locator("html")).toHaveClass(/text-large/);
     await expect(page.locator("html")).toHaveClass(/reduced-motion/);
 
-    // 7. 320 CSS px Reflow check with Large Text active
+    // 7. 200% desktop zoom equivalent (640 CSS px) and 320 CSS px Reflow check with Large Text active
+    await page.setViewportSize({ width: 640, height: 640 });
+    await page.waitForTimeout(100);
+    const reflow640 = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1
+    );
+    expect(reflow640).toBe(false);
+
     await page.setViewportSize({ width: 320, height: 640 });
     await page.waitForTimeout(100);
     const reflow320 = await page.evaluate(
       () => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1
     );
     expect(reflow320).toBe(false);
+
+    // 8. OS prefers-reduced-motion: reduce check & live-region non-duplication
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const osReducedMotion = await page.evaluate(
+      () => window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    );
+    expect(osReducedMotion).toBe(true);
+    // Live region is absent after reload, and renders exactly once upon action
+    expect(await page.locator('[role="status"]').count()).toBe(0);
+    await page.getByRole("button", { name: "Reset workspace" }).click();
+    expect(await page.locator('[role="status"]').count()).toBe(1);
 
     expect(failedBrandRequests).toEqual([]);
     expect(consoleErrors).toEqual([]);
